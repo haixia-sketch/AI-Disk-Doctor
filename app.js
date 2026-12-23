@@ -171,7 +171,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.1.0${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.1.1${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -214,6 +214,7 @@ function render() {
     <a class="btn primary" href="https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest" rel="noopener noreferrer" target="_blank">${icon('download', 17)}${t('Download','下载桌面版')}</a>
   </div></header>
     ${!demo ? `<button class="scanline" data-do="summary">${icon('folder', 16)}<span>${esc(data.roots[0])}</span> · ${data.roots.length} ${t('folders', '个目录')} · ${num(data.report.files)} ${t('files', '个文件')} · ${new Date(data.finished).toLocaleTimeString()} ${data.report.skipped ? `<b>${num(data.report.skipped)} ${t('skipped', '项跳过')}</b>` : ''}${icon('right', 15)}</button>` : ''}
+    ${!demo && data.report.partial ? `<button class="scanline" data-do="summary"><b>${num(data.report.partial)} · ${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</b>${icon('right', 15)}</button>` : ''}
     ${view === 'home' ? summary() : controls()}
     ${view === 'home' || view === 'photo' ? reversePanel() : ''}
     ${view==='home'?'<a href="workflow.json" download class="sample">'+t('Download a sample workflow to try','下载示例工作流试用')+'</a>':''}<section class="card" id="list"></section>
@@ -275,6 +276,14 @@ function fileIcon(name) {
   const gg = /\.gg[um]/i.test(name)
   return `<span class="tile ${gg ? 'sky' : 'indigo'}">${icon(gg ? 'chip' : 'model', 19)}</span>`
 }
+function displayName(model) {
+  const label = (model.labels || []).join(' · ')
+  if (label) return [label, ...(model.snapshotNames || [])].join(' · ')
+  const name = base(model.path || model.name)
+  if (model.app === 'ollama' && /^sha256-[0-9a-f]{64}$/i.test(name))
+    return t('Unmapped Ollama blob', '未关联标签的 Ollama 文件')
+  return name
+}
 function drawList() {
   const home = view === 'home'
   const dup = view === 'copies' || (home && groups.length)
@@ -284,11 +293,12 @@ function drawList() {
   function includes(m) {
     return (
       (m.path || m.name).toLowerCase().includes(query) ||
+      displayName(m).toLowerCase().includes(query) ||
       (m.aliases || []).some((p) => p.toLowerCase().includes(query)) ||
       (m.examples || []).some((p) => p.toLowerCase().includes(query))
     )
   }
-  const name = (m) => base(m.path || m.name)
+  const name = displayName
   if (!home) {
     list = list.filter((m) => {
       if (query && !(dup ? m.ms.some(includes) : includes(m))) return false
@@ -383,6 +393,8 @@ function refList(m) {
 }
 function detail(m) {
   return `<div class="detail"><div class="flex"><h3>${appName(m.app)}</h3><b>${units(m.size)}</b></div>
+    ${m.labels?.length ? `<h4>${t('Cache names', '缓存名称')}</h4><code>${m.labels.map(esc).join(' · ')}</code>` : ''}
+    ${m.snapshotNames?.length ? `<h4>${t('Snapshot filenames', '快照文件名')}</h4><code>${m.snapshotNames.map(esc).join(' · ')}</code>` : ''}
     ${pathLine(m.path)}
     ${m.links > 1 ? `<h4>${t('Hard links including this path', '硬链接数（含此路径）')} · ${m.links}</h4>${m.aliases.map(pathLine).join('')}<p>${t('Other paths can be outside this scan. All share one file.', '其他路径可能位于扫描范围外。这些路径共享一份文件。')}</p>` : ''}
     ${m.refs ? refList(m) : `<p>${t('No matching filename. This file may still be needed.', '未发现同名引用，该文件仍可能在使用中。')}</p>`}</div>`
@@ -394,7 +406,7 @@ function details(m, dup) {
     ? `<p>${list.length} ${t('independent files', '个独立文件')} · ${units(m.size)} ${t('of duplicate content', '重复体积')}</p>`
     : ''
   dialog(
-    esc(base(m.path)),
+    esc(displayName(m)),
     `${extra}${m.digest ? `<h4>${demo ? t('Example hash', '示例哈希') : 'SHA-256'}</h4><code>${esc(m.digest)}</code>` : ''}
     ${list.map(detail).join('')}<div class="hint">${t('Check every path before making changes. Moving a file can break a workflow, even if an identical copy exists.', '请先核对各个路径。即使内容相同，移动文件也可能导致工作流失效。')}</div>`,
     !dup && m.group != null
@@ -407,7 +419,11 @@ function scanSummary() {
   dialog(
     t('Scan details', '扫描详情'),
     `<p>${num(data.report.files)} ${t('files scanned', '个文件已扫描')} · ${linked} ${t('models with hard links', '个模型含硬链接')}</p>
-  ${data.roots.map(pathLine).join('')}<h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
+  ${data.roots.map(pathLine).join('')}
+  ${data.report.cacheJson ? `<p>${t('Hugging Face JSON excluded', '未作为工作流读取的 Hugging Face JSON')} · ${num(data.report.cacheJson)}</p>` : ''}
+  ${data.report.largeJson ? `<p>${t('Other JSON above 8 MiB', '其他大于 8 MiB 的 JSON')} · ${num(data.report.largeJson)}</p>` : ''}
+  ${data.report.partial ? `<h4>${t('Partially read PNGs', '部分元数据无法读取的 PNG')} · ${data.report.partial}</h4>${(data.report.partialExamples || []).map(pathLine).join('')}` : ''}
+  <h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
   <p>${t('Includes excluded directories, links, unreadable files and unsupported metadata. Up to 12 warnings appear below.', '包括排除的目录、链接、无法读取的文件和无法解析的元数据。下方最多显示 12 条警告。')}</p>
   ${data.report.warnings.map((x) => `<div class="path"><code>${esc(x)}</code></div>`).join('')}`,
   )
@@ -440,7 +456,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.1.0', summary }
+  const report = { demo, version: '0.1.1', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
@@ -463,9 +479,10 @@ async function inspectSource(file) {
   inspection = null
   dialog(t('Reading metadata', '正在读取元数据'), '<progress></progress>')
   try {
-    const names = await inspect(file)
+    const status = {}
+    const names = await inspect(file, status)
     if (!modal.open || scanning) return
-    inspection = { filename: file.name, names }
+    inspection = { filename: file.name, names, partial: status.partial }
     showInspection()
   } catch {
     if (modal.open)
@@ -477,11 +494,11 @@ async function inspectSource(file) {
 }
 function showInspection() {
   paths = []
-  const { filename, names } = inspection
+  const { filename, names, partial } = inspection
   const lookup = new Map()
   if (!demo) {
     for (const model of models) {
-      for (const path of [model.path, ...model.aliases]) {
+      for (const path of [model.path, ...model.aliases, ...(model.snapshotNames || [])]) {
         const key = base(path).toLowerCase()
         if (!lookup.has(key)) lookup.set(key, new Set())
         lookup.get(key).add(model)
@@ -518,7 +535,7 @@ function showInspection() {
       )
   dialog(
     t('Model names in this file', '文件中提到的模型'),
-    `<code>${esc(filename)}</code>${names.length ? `<h4>${num(names.length)} ${t('names found', '个名称')}${names.length > 250 ? t(' · showing the first 250', ' · 显示前 250 个') : ''}</h4>${results}<div class="hint">${note}</div>` : `<div class="hint">${t('No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.', '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。')}</div>`}`,
+    `<code>${esc(filename)}</code>${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}${names.length ? `<h4>${num(names.length)} ${t('names found', '个名称')}${names.length > 250 ? t(' · showing the first 250', ' · 显示前 250 个') : ''}</h4>${results}<div class="hint">${note}</div>` : `<div class="hint">${t('No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.', '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。')}</div>`}`,
     `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn primary" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}`,
   )
 }

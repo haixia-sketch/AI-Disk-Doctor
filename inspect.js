@@ -2,10 +2,12 @@
 
 // The static demo only reads slices of the user's File. Mirror internal/refs
 // without uploading the file, decoding pixels or resolving paths in metadata.
-async function inspect(file) {
+async function inspect(file, status = {}) {
   const limit = 8 << 20
   const names = new Map()
-  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let pending = new Map()
+  status.partial = false
+  class LimitError extends Error {}
   const model = /\.(safetensors|gguf|ggml|ckpt|pt|pth|bin|onnx|tflite|pb|sft|pkl|pt2|mlmodel)$/i
   const ignored = new Set(['text', 'positive', 'negative', 'caption', 'description'])
   let remaining = limit,
@@ -15,7 +17,7 @@ async function inspect(file) {
     if (!valid) throw new Error('Invalid or unsupported workflow')
   }
   function within(valid) {
-    if (!valid) throw new Error('Workflow exceeds inspection limits')
+    if (!valid) throw new LimitError('Workflow exceeds inspection limits')
   }
   function visit(value, depth = 0, collect = false) {
     within(depth < 128)
@@ -29,7 +31,7 @@ async function inspect(file) {
       const name = value.slice(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1)
       if (name.lastIndexOf('.') < 1 || name.length > 1024) return
       within(++candidates <= 16384)
-      if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name)
+      if (!pending.has(name.toLowerCase())) pending.set(name.toLowerCase(), name)
     } else if (Array.isArray(value)) {
       for (const item of value) visit(item, depth + 1, collect)
     } else if (value && typeof value === 'object') {
@@ -45,7 +47,35 @@ async function inspect(file) {
     }
   }
 
+  function normalizeNumbers(text) {
+    let quoted = false,
+      last = 0,
+      result = ''
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]
+      if (quoted) {
+        if (c === '\\') i++
+        else if (c === '"') quoted = false
+        continue
+      }
+      if (c === '"') {
+        quoted = true
+        continue
+      }
+      const token = c === 'N' ? 'NaN' : c === 'I' ? 'Infinity' : c === '-' ? '-Infinity' : ''
+      if (!token || !text.startsWith(token, i)) continue
+      const end = i + token.length
+      if (i > 0 && !'[:, \r\n\t'.includes(text[i - 1])) continue
+      if (end < text.length && !',]} \r\n\t'.includes(text[end])) continue
+      result += text.slice(last, i) + 'null'
+      last = end
+      i = end - 1
+    }
+    return last ? result + text.slice(last) : text
+  }
+
   async function parse(data, compressed = false) {
+    const decoder = new TextDecoder('utf-8', { fatal: true })
     let text = ''
     if (compressed) {
       // Small input blocks also bound how much one inflate step can produce.
@@ -75,7 +105,9 @@ async function inspect(file) {
       within(remaining >= 0)
       text = decoder.decode(data)
     }
-    visit(JSON.parse(text))
+    pending = new Map()
+    visit(JSON.parse(normalizeNumbers(text)))
+    for (const [key, name] of pending) if (!names.has(key)) names.set(key, name)
   }
 
   // Only verify the CRC for chunks we consume. Never read IDAT payloads.
@@ -95,6 +127,8 @@ async function inspect(file) {
     return data
   }
   async function png() {
+    let valid = false,
+      failure = null
     let offset = 8,
       budget = limit
     for (let i = 0; i < 65536; i++) {
@@ -107,6 +141,8 @@ async function inspect(file) {
       if (!i) check(kind === 'IHDR' && n === 13)
       if (kind === 'IEND') {
         check(n === 0)
+        if (failure && !valid) throw failure
+        status.partial = Boolean(failure)
         return
       }
       if (!['tEXt', 'zTXt', 'iTXt'].includes(kind)) continue
@@ -116,25 +152,31 @@ async function inspect(file) {
       budget -= n
       within(budget >= 0)
       const chunk = await read(start - 4, n + 8)
-      check(crc32(chunk.subarray(0, n + 4)) === new DataView(chunk.buffer).getUint32(n + 4))
-      let data = chunk.subarray(4 + k + 1, n + 4),
-        compressed = false
-      if (kind === 'zTXt') {
-        check(data[0] === 0)
-        compressed = true
-        data = data.subarray(1)
-      } else if (kind === 'iTXt') {
-        check(data[0] <= 1 && data[1] === 0)
-        compressed = data[0] === 1
-        data = data.subarray(2)
-        for (let field = 0; field < 2; field++) {
-          // language and translated keyword
-          const end = data.indexOf(0)
-          check(end >= 0)
-          data = data.subarray(end + 1)
+      try {
+        check(crc32(chunk.subarray(0, n + 4)) === new DataView(chunk.buffer).getUint32(n + 4))
+        let data = chunk.subarray(4 + k + 1, n + 4),
+          compressed = false
+        if (kind === 'zTXt') {
+          check(data[0] === 0)
+          compressed = true
+          data = data.subarray(1)
+        } else if (kind === 'iTXt') {
+          check(data[0] <= 1 && data[1] === 0)
+          compressed = data[0] === 1
+          data = data.subarray(2)
+          for (let field = 0; field < 2; field++) {
+            // language and translated keyword
+            const end = data.indexOf(0)
+            check(end >= 0)
+            data = data.subarray(end + 1)
+          }
         }
+        await parse(data, compressed)
+        valid = true
+      } catch (error) {
+        if (error instanceof LimitError) throw error
+        failure = error
       }
-      await parse(data, compressed)
     }
     throw new Error('Too many PNG chunks')
   }

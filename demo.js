@@ -47,11 +47,17 @@ function sampleReport() {
   add('comfyui', 'vae\\ae.safetensors', 0.3, 7)
   add('comfyui', 'text_encoders\\clip_l.safetensors', 0.2, 9)
   add('huggingface', 'models--studio--demo\\blobs\\' + '3a452bad'.repeat(8), 28.3)
+  models.at(-1).labels = ['studio/demo']
+  models.at(-1).snapshotNames = ['demo-00001-of-00002.safetensors']
   add('huggingface', 'models--studio--demo\\blobs\\' + 'ad32bc11'.repeat(8), 18.4)
+  models.at(-1).labels = ['studio/demo']
+  models.at(-1).snapshotNames = ['demo-00002-of-00002.safetensors']
   add('lmstudio', 'Llama\\Llama-3.1-8B-Instruct-Q8.gguf', 8.5)
   add('lmstudio', 'DeepSeek\\DeepSeek-R1-Q4_K_M.gguf', 12.9)
   add('ollama', 'sha256-' + '5d3d9733'.repeat(8), 44.6)
+  models.at(-1).labels = ['studio:70b']
   add('ollama', 'sha256-' + 'ef1009ac'.repeat(8), 7.6)
+  models.at(-1).labels = ['qwen3:8b', 'qwen3:latest']
   models[0].links = 2
   models[0].aliases = ['D:\\ComfyUI\\links\\flux1-dev.safetensors']
   return {
