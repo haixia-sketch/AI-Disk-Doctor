@@ -27,6 +27,8 @@ type Progress struct {
 }
 
 type Report struct {
+	CacheJSON       int       `json:"cacheJson"`
+	LargeJSON       int       `json:"largeJson"`
 	Partial         int       `json:"partial"`
 	PartialExamples []string  `json:"partialExamples,omitempty"`
 	Models          []Model   `json:"models"`
@@ -72,6 +74,7 @@ type snapshot struct {
 }
 
 type scanner struct {
+	hfRoots    []string
 	cache      cacheIndex
 	ctx        context.Context
 	progress   func(Progress)
@@ -88,7 +91,8 @@ type scanner struct {
 // The progress callback runs synchronously. Cancellation discards partial data.
 func Run(ctx context.Context, roots []string, progress func(Progress)) (Report, error) {
 	s := &scanner{
-		ctx: ctx, progress: progress, p: Progress{Phase: "walk"},
+		hfRoots: hfCacheRoots(),
+		ctx:     ctx, progress: progress, p: Progress{Phase: "walk"},
 		files:  make(map[identity]int),
 		report: Report{Models: []Model{}, Warnings: []string{}, Missing: []Missing{}},
 	}
@@ -209,6 +213,14 @@ func (s *scanner) walk(dir string, depth int) bool {
 			}
 			s.update(false)
 			path := filepath.Join(dir, entry.Name())
+			isJSON := strings.EqualFold(filepath.Ext(entry.Name()), ".json")
+			if isJSON && !entry.IsDir() && s.cacheJSON(path) {
+				s.report.CacheJSON++
+				if entry.Type().IsRegular() {
+					s.p.Files++
+				}
+				continue
+			}
 			if entry.Type()&os.ModeSymlink != 0 {
 				s.snapshotLink(path)
 				s.report.Skipped++
@@ -243,6 +255,17 @@ func (s *scanner) walk(dir string, depth int) bool {
 			}
 			switch strings.ToLower(filepath.Ext(entry.Name())) {
 			case ".png", ".json":
+				if isJSON {
+					info, err := entry.Info()
+					if err != nil {
+						s.warn(path, err)
+						continue
+					}
+					if info.Size() > refs.MaxJSONBytes {
+						s.report.LargeJSON++
+						continue
+					}
+				}
 				if len(s.sources) >= maxPaths {
 					s.warn(path, errors.New("metadata file limit reached"))
 					continue

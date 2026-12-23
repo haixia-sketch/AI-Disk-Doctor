@@ -418,6 +418,8 @@ function scanSummary() {
     t('Scan details', '扫描详情'),
     `<p>${num(data.report.files)} ${t('files scanned', '个文件已扫描')} · ${linked} ${t('models with hard links', '个模型含硬链接')}</p>
   ${data.roots.map(pathLine).join('')}
+  ${data.report.cacheJson?`<p>${t('Hugging Face JSON excluded','未作为工作流读取的 Hugging Face JSON')} · ${num(data.report.cacheJson)}</p>`:''}
+  ${data.report.largeJson?`<p>${t('Other JSON above 8 MiB','其他大于 8 MiB 的 JSON')} · ${num(data.report.largeJson)}</p>`:''}
   ${data.report.partial ? `<h4>${t('Partially read PNGs', '部分元数据无法读取的 PNG')} · ${data.report.partial}</h4>${(data.report.partialExamples || []).map(pathLine).join('')}` : ''}
   <h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
   <p>${t('Includes excluded directories, links, unreadable files and unsupported metadata. Up to 12 warnings appear below.', '包括排除的目录、链接、无法读取的文件和无法解析的元数据。下方最多显示 12 条警告。')}</p>

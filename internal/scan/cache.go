@@ -20,6 +20,28 @@ type cacheIndex struct {
 	limited bool
 }
 
+// Hub caches can contain large tokenizer metadata and ordinary JSON config.
+// Match by directory components, never by a common filename alone.
+func hfCacheRoots() []string {
+	var roots []string
+	for _, name := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "HF_HOME"} {
+		if v := os.Getenv(name); filepath.IsAbs(v) && filepath.Dir(v) != filepath.Clean(v) {
+			roots = append(roots, filepath.Clean(v))
+		}
+	}
+	return roots
+}
+
+func (s *scanner) cacheJSON(path string) bool {
+	for _, dir := range strings.Split(filepath.ToSlash(filepath.Dir(path)), "/") {
+		d := strings.ToLower(dir)
+		if d == "huggingface" || d == ".huggingface" || strings.HasPrefix(d, "models--") || strings.HasPrefix(d, "datasets--") || strings.HasPrefix(d, "spaces--") {
+			return true
+		}
+	}
+	return covered(path, s.hfRoots)
+}
+
 func (s *scanner) indexLabel(path, label string) {
 	if len(label) > 1024 || label == "" {
 		return

@@ -16,6 +16,9 @@ import (
 
 const maxMetadata = 8 << 20
 
+// MaxJSONBytes lets the directory scanner exclude oversized JSON before queueing it.
+const MaxJSONBytes = maxMetadata
+
 var errLimit = errors.New("workflow metadata exceeds scan limits")
 
 // IsModel reports whether name ends in a recognized model-like extension.

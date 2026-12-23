@@ -44,6 +44,38 @@ func TestHFNameWithoutSnapshot(t *testing.T) {
 	}
 }
 
+func TestCacheJSONDoesNotUseWarnings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HF_HUB_CACHE", filepath.Join(dir, "external-hub"))
+	oversized := make([]byte, 9<<20)
+	put(t, dir, ".cache/huggingface/hub/models--org--name/snapshots/rev/tokenizer.json", oversized)
+	put(t, dir, "hub/models--org--name/snapshots/rev/config.json", []byte("{"))
+	put(t, dir, "external-hub/tokenizer.json", []byte("ordinary cache metadata"))
+	put(t, dir, "user/too-big.json", oversized)
+	put(t, dir, "user/tokenizer.json", []byte(`{"nodes":[{"type":"test","widgets_values":["custom.pt"]}]}`))
+	for i := 0; i < 12; i++ {
+		put(t, dir, fmt.Sprintf("bad-%d.json", i), []byte("{"))
+	}
+	got, err := Run(context.Background(), []string{dir}, nil)
+	if err != nil || got.CacheJSON != 3 || got.LargeJSON != 1 || got.Skipped != 12 || len(got.Warnings) != 12 || got.Sources != 1 || len(got.Missing) != 1 || got.Missing[0].Name != "custom.pt" {
+		t.Fatalf("report=%+v err=%v", got, err)
+	}
+	for _, w := range got.Warnings {
+		if !strings.Contains(w, "bad-") {
+			t.Fatalf("unexpected warning %s", w)
+		}
+	}
+}
+
+func TestLargeTokenizerAlone(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "huggingface/tokenizer.json", make([]byte, 9<<20))
+	got, err := Run(context.Background(), []string{dir}, nil)
+	if err != nil || got.CacheJSON != 1 || got.Skipped != 0 || got.LargeJSON != 0 || len(got.Warnings) > 0 {
+		t.Fatalf("%+v err=%v", got, err)
+	}
+}
+
 func TestHFReadLinkNameWithoutFollowing(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "hub", "models--acme--paint")
