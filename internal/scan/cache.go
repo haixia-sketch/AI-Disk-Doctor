@@ -1,0 +1,193 @@
+package scan
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"aidiskdoctor/internal/refs"
+)
+
+// Keys are literal paths inside the scanned trees. A manifest or symlink is
+// only a naming hint: its contents are never opened as a new file path.
+type cacheIndex struct {
+	labels  map[string]map[string]bool
+	count   int
+	limited bool
+}
+
+func (s *scanner) indexLabel(path, label string) {
+	if len(label) > 1024 || label == "" {
+		return
+	}
+	if s.cache.count >= maxPaths {
+		if !s.cache.limited {
+			s.warn(path, errors.New("cache name limit reached"))
+			s.cache.limited = true
+		}
+		return
+	}
+	if s.cache.labels == nil {
+		s.cache.labels = make(map[string]map[string]bool)
+	}
+	if s.cache.labels[path] == nil {
+		s.cache.labels[path] = make(map[string]bool)
+	}
+	if !s.cache.labels[path][label] {
+		s.cache.labels[path][label] = true
+		s.cache.count++
+	}
+}
+
+func manifestLocation(path string) (root, tag string) {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	n := len(parts)
+	// manifests/<registry>/<namespace>/<model>/<tag>
+	if n < 5 || !strings.EqualFold(parts[n-5], "manifests") {
+		return "", ""
+	}
+	registry, ns, model, version := parts[n-4], parts[n-3], parts[n-2], parts[n-1]
+	if registry == "" || ns == "" || model == "" || version == "" {
+		return "", ""
+	}
+	tag = model + ":" + version
+	if ns != "library" {
+		tag = ns + "/" + tag
+	}
+	if registry != "registry.ollama.ai" {
+		tag = registry + "/" + tag
+	}
+	for range 5 {
+		path = filepath.Dir(path)
+	}
+	return path, tag
+}
+
+func (s *scanner) manifest(path, root, tag string) {
+	const limit = 2 << 20
+	st, err := os.Lstat(path)
+	if err != nil {
+		s.warn(path, err)
+		return
+	}
+	if isLink(st) || !st.Mode().IsRegular() {
+		s.report.Skipped++
+		return
+	}
+	if st.Size() > limit {
+		s.warn(path, errors.New("Ollama manifest over 2 MiB"))
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		s.warn(path, err)
+		return
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		s.warn(path, err)
+		return
+	}
+	type descriptor struct {
+		Digest string `json:"digest"`
+	}
+	var manifest struct {
+		Layers []descriptor `json:"layers"`
+		Config descriptor   `json:"config"`
+	}
+	if len(b) > limit || json.Unmarshal(b, &manifest) != nil {
+		s.warn(path, errors.New("invalid Ollama manifest"))
+		return
+	}
+	for _, layer := range append(manifest.Layers, manifest.Config) {
+		d, ok := strings.CutPrefix(strings.ToLower(layer.Digest), "sha256:")
+		if ok && validHash(d, 64) {
+			s.indexLabel(filepath.Join(root, "blobs", "sha256-"+d), tag)
+		}
+	}
+}
+
+func hfRepoName(repo string) string {
+	name := filepath.Base(repo)
+	if !strings.HasPrefix(name, "models--") {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimPrefix(name, "models--"), "--", "/")
+}
+
+func (s *scanner) snapshotLink(path string) {
+	if !refs.IsModel(filepath.Base(path)) {
+		return
+	}
+	dir := filepath.Dir(path)
+	for dir != filepath.Dir(dir) && filepath.Base(dir) != "snapshots" {
+		dir = filepath.Dir(dir)
+	}
+	if filepath.Base(dir) != "snapshots" {
+		return
+	}
+	repo := filepath.Dir(dir)
+	if hfRepoName(repo) == "" {
+		return
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	// Compare path strings only, even for links pointing outside the scan.
+	target = filepath.Clean(target)
+	if filepath.Dir(target) != filepath.Join(repo, "blobs") {
+		return
+	}
+	digest := filepath.Base(target)
+	if validHash(strings.ToLower(digest), 64) || validHash(strings.ToLower(digest), 40) {
+		s.indexLabel(target, filepath.Base(path))
+	}
+}
+
+func (s *scanner) nameModels() {
+	for i := range s.report.Models {
+		if s.ctx.Err() != nil {
+			return
+		}
+		m := &s.report.Models[i]
+		labels, names := map[string]bool{}, map[string]bool{}
+		visit := func(path string) {
+			dir := filepath.Dir(path)
+			if !strings.EqualFold(filepath.Base(dir), "blobs") {
+				return
+			}
+			key := filepath.Join(dir, strings.ToLower(filepath.Base(path)))
+			if repo := hfRepoName(filepath.Dir(dir)); repo != "" {
+				labels[repo] = true
+				for name := range s.cache.labels[path] {
+					names[name] = true
+				}
+			} else {
+				for tag := range s.cache.labels[key] {
+					labels[tag] = true
+				}
+			}
+		}
+		visit(m.Path)
+		for _, alias := range m.Aliases {
+			visit(alias)
+		}
+		for tag := range labels {
+			m.Labels = append(m.Labels, tag)
+		}
+		for name := range names {
+			m.SnapshotNames = append(m.SnapshotNames, name)
+		}
+		sort.Strings(m.Labels)
+		sort.Strings(m.SnapshotNames)
+	}
+}

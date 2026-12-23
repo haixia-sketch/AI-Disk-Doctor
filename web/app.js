@@ -274,6 +274,14 @@ function fileIcon(name) {
   const gg = /\.gg[um]/i.test(name)
   return `<span class="tile ${gg ? 'sky' : 'indigo'}">${icon(gg ? 'chip' : 'model', 19)}</span>`
 }
+function displayName(model) {
+  const label = (model.labels || []).join(' · ')
+  if (label) return [label, ...(model.snapshotNames || [])].join(' · ')
+  const name = base(model.path || model.name)
+  if (model.app === 'ollama' && /^sha256-[0-9a-f]{64}$/i.test(name))
+    return t('Unmapped Ollama blob', '未关联标签的 Ollama 文件')
+  return name
+}
 function drawList() {
   const home = view === 'home'
   const dup = view === 'copies' || (home && groups.length)
@@ -283,11 +291,12 @@ function drawList() {
   function includes(m) {
     return (
       (m.path || m.name).toLowerCase().includes(query) ||
+      displayName(m).toLowerCase().includes(query) ||
       (m.aliases || []).some((p) => p.toLowerCase().includes(query)) ||
       (m.examples || []).some((p) => p.toLowerCase().includes(query))
     )
   }
-  const name = (m) => base(m.path || m.name)
+  const name = displayName
   if (!home) {
     list = list.filter((m) => {
       if (query && !(dup ? m.ms.some(includes) : includes(m))) return false
@@ -382,6 +391,8 @@ function refList(m) {
 }
 function detail(m) {
   return `<div class="detail"><div class="flex"><h3>${appName(m.app)}</h3><b>${units(m.size)}</b></div>
+    ${m.labels?.length ? `<h4>${t('Cache names', '缓存名称')}</h4><code>${m.labels.map(esc).join(' · ')}</code>` : ''}
+    ${m.snapshotNames?.length ? `<h4>${t('Snapshot filenames', '快照文件名')}</h4><code>${m.snapshotNames.map(esc).join(' · ')}</code>` : ''}
     ${pathLine(m.path)}
     ${m.links > 1 ? `<h4>${t('Hard links including this path', '硬链接数（含此路径）')} · ${m.links}</h4>${m.aliases.map(pathLine).join('')}<p>${t('Other paths can be outside this scan. All share one file.', '其他路径可能位于扫描范围外。这些路径共享一份文件。')}</p>` : ''}
     ${m.refs ? refList(m) : `<p>${t('No matching filename. This file may still be needed.', '未发现同名引用，该文件仍可能在使用中。')}</p>`}</div>`
@@ -393,7 +404,7 @@ function details(m, dup) {
     ? `<p>${list.length} ${t('independent files', '个独立文件')} · ${units(m.size)} ${t('of duplicate content', '重复体积')}</p>`
     : ''
   dialog(
-    esc(base(m.path)),
+    esc(displayName(m)),
     `${extra}${m.digest ? `<h4>${demo ? t('Example hash', '示例哈希') : 'SHA-256'}</h4><code>${esc(m.digest)}</code>` : ''}
     ${list.map(detail).join('')}<div class="hint">${t('Check every path before making changes. Moving a file can break a workflow, even if an identical copy exists.', '请先核对各个路径。即使内容相同，移动文件也可能导致工作流失效。')}</div>`,
     !dup && m.group != null
@@ -483,7 +494,7 @@ function showInspection() {
   const lookup = new Map()
   if (!demo) {
     for (const model of models) {
-      for (const path of [model.path, ...model.aliases]) {
+      for (const path of [model.path, ...model.aliases, ...(model.snapshotNames || [])]) {
         const key = base(path).toLowerCase()
         if (!lookup.has(key)) lookup.set(key, new Set())
         lookup.get(key).add(model)

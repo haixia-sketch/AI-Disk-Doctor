@@ -46,14 +46,16 @@ type Missing struct {
 // Model represents one physical file. Links includes hard links outside the
 // selected directories. Digest is present only for verified duplicate groups.
 type Model struct {
-	Path     string   `json:"path"`
-	Size     int64    `json:"size"`
-	App      string   `json:"app"`
-	Links    int      `json:"links"`
-	Aliases  []string `json:"aliases"`
-	Digest   string   `json:"digest"`
-	Refs     int      `json:"refs"`
-	Examples []string `json:"examples"`
+	Labels        []string `json:"labels,omitempty"`
+	SnapshotNames []string `json:"snapshotNames,omitempty"`
+	Path          string   `json:"path"`
+	Size          int64    `json:"size"`
+	App           string   `json:"app"`
+	Links         int      `json:"links"`
+	Aliases       []string `json:"aliases"`
+	Digest        string   `json:"digest"`
+	Refs          int      `json:"refs"`
+	Examples      []string `json:"examples"`
 }
 
 const (
@@ -70,6 +72,7 @@ type snapshot struct {
 }
 
 type scanner struct {
+	cache      cacheIndex
 	ctx        context.Context
 	progress   func(Progress)
 	lastUpdate time.Time
@@ -137,6 +140,7 @@ func Run(ctx context.Context, roots []string, progress func(Progress)) (Report, 
 	if len(walked) == 0 {
 		return Report{}, errors.New("no selected directory could be read")
 	}
+	s.nameModels()
 	s.references()
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
@@ -206,6 +210,7 @@ func (s *scanner) walk(dir string, depth int) bool {
 			s.update(false)
 			path := filepath.Join(dir, entry.Name())
 			if entry.Type()&os.ModeSymlink != 0 {
+				s.snapshotLink(path)
 				s.report.Skipped++
 				continue
 			}
@@ -232,6 +237,10 @@ func (s *scanner) walk(dir string, depth int) bool {
 				continue
 			}
 			s.p.Files++
+			if root, tag := manifestLocation(path); tag != "" {
+				s.manifest(path, root, tag)
+				continue
+			}
 			switch strings.ToLower(filepath.Ext(entry.Name())) {
 			case ".png", ".json":
 				if len(s.sources) >= maxPaths {
@@ -315,6 +324,9 @@ func (s *scanner) references() {
 			byName[key] = append(byName[key], i)
 		}
 		add(model.Path)
+		for _, name := range model.SnapshotNames {
+			add(name)
+		}
 		for _, path := range model.Aliases {
 			add(path)
 		}
