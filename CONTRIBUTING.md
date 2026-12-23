@@ -1,0 +1,22 @@
+# Contributing
+
+Try a small reproduction first. A synthetic workflow or a few harmless bytes saved with a model extension work well. Keep private paths, images, prompts, browser session URLs and model weights out of issues.
+
+## Good first patches
+
+- Recognize a cache layout in `internal/scan/formats.go`. Include examples of paths that should and should not match.
+- Add a workflow format to `internal/refs` and `web/inspect.js`. Include tiny fixtures for both readers. Describe any ambiguity.
+- Improve English and Simplified Chinese labels together. Test long filenames and narrow windows.
+
+## Checks
+
+Run `go test ./...`, `go vet ./...`, `node --check web/app.js` and `node --test tests/inspect.test.cjs`. The JavaScript tests need Node 22 or newer. Test both `web/index.html` and `go run .` after UI changes.
+
+Keep scanning read-only. Never execute model files, resolve a path from workflow metadata, follow links into a different tree or label a file safe to delete based on a missing reference.
+
+## Manual check
+
+1. Put two byte-identical small files called `aurora.safetensors` and `copy.gguf` in a temporary folder. Copy [the example](examples/workflow.json) into it.
+2. Scan that folder. Expect two model files, one duplicate group, one matching reference and one unmatched LoRA name.
+3. Drop the example JSON onto the dashboard and inspect the matched path. Export the summary and check that no private filenames appear.
+4. Add a hard link to either file and repeat. The total size should remain unchanged.

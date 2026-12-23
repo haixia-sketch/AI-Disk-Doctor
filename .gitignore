@@ -1,0 +1,11 @@
+/dist/
+/ai-disk-doctor
+/aidiskdoctor
+*.exe
+*.test
+*.out
+*.syso
+.DS_Store
+Thumbs.db
+ai-disk-doctor-*.json
+node_modules/
