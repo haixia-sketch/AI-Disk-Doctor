@@ -2,13 +2,21 @@
 
 [**Try the browser demo**](https://haixia-sketch.github.io/AI-Disk-Doctor/) · [**Download for Windows**](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest) · [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md)
 
-**Find duplicate AI models across drives. Drop in a ComfyUI image to see which files its workflow mentions.**
+**Can I run this ComfyUI image?**
 
-If a 24 GB checkpoint shows up in three folders, you might have three real copies, three links to a single file, or three different models. AI Disk Doctor checks the files and shows which paths have matching references in your images and workflows.
+Drop the original PNG or a workflow JSON. Scan the folders you choose, even across multiple drives. See which models look ready, which you may already have elsewhere, and which names are missing from the scan.
 
-![Inspect duplicates and drop a ComfyUI workflow into AI Disk Doctor](docs/walkthrough.gif)
+![Check a ComfyUI file, compare locations and copy missing model names](docs/walkthrough.gif)
 
-*This walkthrough uses demo data. The scanner is read-only. [Full dashboard screenshot](docs/overview.png)*
+*Recorded in the app with the built-in example. [See the full dashboard](docs/overview.png).*
+
+| Result | What to check |
+| --- | --- |
+| **In place** | A same-name file is in a standard ComfyUI model folder matching the directory hint. Verify the version and selected subfolder. |
+| **Elsewhere** | An alias, snapshot or file matches the name. Inspect its location before downloading another copy. Unknown destination folders also land here. |
+| **Not found** | No matching name was found in the selected folders. **Copy missing** copies just those basenames. |
+
+The desktop scanner is read-only. It also compares duplicate files by content. It cannot verify node execution, custom model paths, VRAM or whether the whole graph will run.
 
 ## Try it in a minute
 
@@ -32,6 +40,10 @@ If a 24 GB checkpoint shows up in three folders, you might have three real copie
 The scanner groups physical files by size, samples large candidates, and verifies surviving groups with full SHA-256. It rechecks identity, timestamps and sizes. Logical sizes use decimal units. Compression, sparse files, external hard links or filesystem deduplication can change actual disk usage. **An identical file at another path may not satisfy a workflow.**
 
 ## Coverage and limits
+
+- The browser lists required filenames, hints and workflow-supplied links. Only the built-in example simulates a scan. To compare against your files, use **Scan & match** in the desktop app. Labels come from `properties.models` or common loader types. A directory hint never becomes a filesystem operation. Only HTTPS links on `huggingface.co` and `civitai.com` are shown. Check each address before clicking. A site may redirect or start a download.
+- The inspector separates bypassed and muted nodes (modes 4 and 2) and explicit off switches. Active references take priority for shared basenames. Nested subgraph definitions are inspected even if disconnected. This is a dependency estimate.
+- Known Ollama support layers appear under scan details with their sizes. Model, adapter, projector and unknown blobs stay in the inventory. HF cache filtering uses repository layouts and a small set of metadata names at cache roots, so a shared `HF_HOME` can also contain user workflows. PNG `tEXt` and `zTXt` support Latin-1 when UTF-8 fails.
 
 - **Ollama and Hugging Face names.** Include both the Ollama `manifests` and `blobs` directories to resolve shared layer and config tags. A cache name describes a reference, not a verified file digest. Hugging Face blobs show the repository name and, when available, matching filenames from same-repository snapshot symlinks. Link targets are never opened via those symlinks.
 - **Metadata recovery.** Bare `NaN`, `Infinity` and `-Infinity` values are treated as null. If a PNG has one damaged prompt or workflow block, valid blocks are retained with a partial-read notice. Framing and size limits still apply. Hugging Face cache JSON and other JSON files over 8 MiB have separate counters in scan details.

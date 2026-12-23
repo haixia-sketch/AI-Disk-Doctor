@@ -171,7 +171,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.1.1${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.2.0${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -481,7 +481,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.1.1', summary }
+  const report = { demo, version: '0.2.0', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
@@ -493,24 +493,27 @@ function save(brief) {
 function reversePanel() {
   return `<button data-do="source" class="reverse">
     <span class="tile indigo">${icon('photo', 20)}</span>
-    <span><b>${t('Which models made this image?', '这张图用了哪些模型？')}</b>
-    <small>${t('Drop a ComfyUI PNG or workflow JSON here. The file stays in your browser.', '拖入 ComfyUI 原始 PNG 或工作流 JSON，直接在浏览器内解析。')}</small></span>
+    <span><b>${t('Can I run this ComfyUI image?', '这张 ComfyUI 图，我能跑吗？')}</b>
+    <small>${t('Drop an original PNG or workflow JSON. Check model names and locations locally.', '拖入原始 PNG 或工作流 JSON，在本机检查模型名与位置。')}</small></span>
     <span class="link">${t('Choose file', '选择文件')}${icon('arrow', 16)}</span>
-    </button>`
+    </button>${demo ? `<button class="link try" data-do="example">${icon('photo', 16)}${t('Try a sample with three results', '用示例体验三种结果')}</button>` : ''}`
 }
-let inspection
-async function inspectSource(file) {
+let inspection,
+  reading = 0,
+  compareAfterScan = false
+async function inspectSource(file, sample = false) {
   if (!file || scanning) return
+  const token = ++reading
   inspection = null
-  dialog(t('Reading metadata', '正在读取元数据'), '<progress></progress>')
+  dialog(t('Reading metadata', '正在读取元数据'), '<progress class="reading"></progress>')
   try {
     const status = {}
     const names = await inspect(file, status)
-    if (!modal.open || scanning) return
-    inspection = { filename: file.name, names, partial: status.partial }
+    if (!modal.open || scanning || token !== reading || !$('.reading')) return
+    inspection = { filename: file.name, names, ...status, sample }
     showInspection()
   } catch {
-    if (modal.open)
+    if (modal.open && token === reading && $('.reading'))
       dialog(
         t('Cannot read metadata', '无法读取元数据'),
         `<p>${t('Use an original ComfyUI PNG or workflow JSON. Invalid or oversized metadata is skipped.', '请选择 ComfyUI 的原始 PNG 或工作流 JSON。损坏或过大的元数据无法读取。')}</p>`,
@@ -519,49 +522,67 @@ async function inspectSource(file) {
 }
 function showInspection() {
   paths = []
-  const { filename, names, partial } = inspection
-  const lookup = new Map()
-  if (!demo) {
-    for (const model of models) {
-      for (const path of [model.path, ...model.aliases, ...(model.snapshotNames || [])]) {
-        const key = base(path).toLowerCase()
-        if (!lookup.has(key)) lookup.set(key, new Set())
-        lookup.get(key).add(model)
-      }
-    }
+  const { filename, names, partial, required, disabled, sample } = inspection
+  const compare = !demo || sample
+  const items = inspect.match(required, compare ? models : null)
+  const labels = {
+    ready: t('In place', '已就位'),
+    elsewhere: t('Elsewhere', '在别处'),
+    missing: t('Not found', '未找到'),
+    list: t('Required', '所需模型'),
   }
-  const results = names
+  const counts = { ready: 0, elsewhere: 0, missing: 0 }
+  inspection.missing = items.filter((x) => x.state === 'missing').map((x) => x.name)
+  if (compare) for (const item of items) counts[item.state]++
+  const summary = compare
+    ? `<div class="states">${Object.entries(counts)
+        .map(([s, n]) => `<span class="state ${s}"><b>${n}</b> ${labels[s]}</span>`)
+        .join('')}</div>`
+    : ''
+  const results = items
     .slice(0, 250)
-    .map((name) => {
-      const hits = [...(lookup.get(name.toLowerCase()) || [])]
-      return `<div class="sourceRow"><b>${esc(name)}</b>${
-        demo
-          ? ''
-          : hits.length
-            ? hits
-                .slice(0, 12)
-                .map(
-                  (m) =>
-                    `<button class="match" data-hit="${m.id}"><span>${esc(m.path)}</span>${icon('right', 14)}</button>`,
-                )
-                .join('')
-            : `<p>${t('No matching file in this scan', '本次扫描未找到同名文件')}</p>`
-      }${hits.length > 12 ? `<p>${t('Showing 12 of', '显示前 12 项，共')} ${hits.length}</p>` : ''}</div>`
+    .map(({ name, state, hits, directory, url, count }) => {
+      const dir = directory ? `<code>models/${esc(directory)}/</code>` : ''
+      const link = url
+        ? `<a class="sourceLink" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="${esc(url)}" title="${esc(url)}">${esc(new URL(url).hostname)} ↗</a>`
+        : ''
+      return `<div class="sourceRow"><div class="resultName"><b>${esc(name)}</b>${compare ? `<span class="state ${state}">${labels[state]}</span>` : ''}</div>
+    ${dir || link ? `<div class="target">${dir}${link}</div>` : ''}
+    ${hits.map((h) => `<button class="match" data-hit="${h.id}"><span>${esc(h.path)}</span>${icon('right', 14)}</button>`).join('')}
+    ${count > 12 ? `<small>${t('Showing 12 of', '显示前 12 项，共')} ${count}</small>` : ''}
+    ${state === 'elsewhere' ? `<small>${t('Same name, version unverified. Check this copy before downloading.', '同名，版本未核实。先核对现有文件，可能无需重下。')}</small>` : ''}
+    </div>`
     })
     .join('')
-  const note = demo
+  const note = compare
     ? t(
+        'Name and standard ComfyUI folder matches only. Check versions, custom paths and node requirements. Missing means absent from the scanned folders.',
+        '按文件名和标准 ComfyUI 目录匹配。请核对版本、自定义路径和节点依赖。未找到仅限本次扫描范围。',
+      )
+    : t(
         'These names come from your file. Scan local models for path matches. Demo models are excluded.',
         '以上名称来自所选文件。扫描本机模型后可匹配路径，示例数据不参与匹配。',
       )
-    : t(
-        'Names in a workflow do not prove that a node ran. Check filenames and versions.',
-        '工作流中出现的节点不一定实际运行过，请核对文件名和版本。',
-      )
+  const fallback = t(
+    'No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.',
+    '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。',
+  )
+  const inactive = disabled.length
+    ? `<details class="inactive"><summary>${t('Disabled or bypassed', '已停用或绕过')} · ${disabled.length}</summary>${disabled
+        .slice(0, 250)
+        .map((x) => `<code>${esc(x.name)}</code>`)
+        .join('')}</details>`
+    : ''
+  const disclaimer = items.some((x) => x.url)
+    ? `<p>${t('Links supplied by the workflow may start a download. Check the address before opening.', '链接由工作流提供，点击可能触发下载。打开前请核实地址。')}</p>`
+    : ''
   dialog(
-    t('Model names in this file', '文件中提到的模型'),
-    `<code>${esc(filename)}</code>${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}${names.length ? `<h4>${num(names.length)} ${t('names found', '个名称')}${names.length > 250 ? t(' · showing the first 250', ' · 显示前 250 个') : ''}</h4>${results}<div class="hint">${note}</div>` : `<div class="hint">${t('No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.', '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。')}</div>`}`,
-    `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn primary" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}`,
+    compare ? t('Model check', '模型检查') : t('Model names in this file', '文件中提到的模型'),
+    `<div class="sourceTitle">${sample ? t('Example only · ', '仅为示例 · ') : ''}${esc(filename)} · ${num(names.length)} ${t('required', '个所需模型')}${names.length > 250 ? t(' · first 250 shown', ' · 显示前 250 个') : ''}</div>
+    ${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}
+    ${names.length || disabled.length ? `${summary}${results}${inactive}${disclaimer}<div class="hint">${note}</div>` : `<div class="hint">${fallback}</div>`}`,
+    `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn ${!compare && !live ? 'primary' : ''}" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}
+    ${inspection.missing.length ? `<button class="btn primary" data-do="copyMissing">${t('Copy missing', '复制缺失清单')}</button>` : !compare && live && names.length ? `<button class="btn primary" data-do="compare">${t('Scan & match', '扫描并匹配')}</button>` : ''}`,
   )
 }
 $('#source').addEventListener('change', (e) => {
@@ -693,6 +714,8 @@ async function loadReport() {
   demo = false
   prepare()
   change('home')
+  if (compareAfterScan && inspection && !inspection.sample) showInspection()
+  compareAfterScan = false
 }
 function end() {
   clearInterval(heartbeat)
@@ -748,6 +771,17 @@ async function action(b) {
     case 'back':
       showInspection()
       break
+    case 'example':
+      if (demo) await inspectSource(new File([sampleWorkflow()], 'example.json'), true)
+      break
+    case 'compare':
+      compareAfterScan = true
+      await choose()
+      break
+    case 'copyMissing':
+      await navigator.clipboard.writeText(inspection.missing.join('\n'))
+      toast(t('Missing names copied', '已复制缺失模型名称'))
+      break
     case 'copyNames':
       await navigator.clipboard.writeText(inspection.names.join('\n'))
       toast(t('Names copied', '已复制模型名称'))
@@ -766,6 +800,7 @@ async function action(b) {
       scanSummary()
       break
     case 'choose':
+      compareAfterScan = false
       await choose()
       break
     case 'pick':

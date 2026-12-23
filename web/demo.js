@@ -1,3 +1,15 @@
+function sampleWorkflow() {
+  return JSON.stringify({
+    nodes: [
+      { type: 'UNETLoader', widgets_values: ['flux1-dev.safetensors'] },
+      { type: 'DualCLIPLoader', widgets_values: ['t5xxl_fp16.safetensors', 'clip_l.safetensors'] },
+      { type: 'LoraLoader', widgets_values: ['studio-light.safetensors'], mode: 4 },
+      { type: 'UNETLoader', widgets_values: ['dev-fp16.safetensors'] },
+      { type: 'LoraLoader', properties: { models: [{ name: 'ink-lines.safetensors', directory: 'loras' }] } },
+    ],
+  })
+}
+
 // An entirely synthetic example. This data is never mixed with a local scan.
 function sampleReport() {
   const roots = ['D:\\ComfyUI', 'E:\\Models', 'C:\\AI']

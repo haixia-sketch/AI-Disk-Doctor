@@ -1152,6 +1152,113 @@ code {
 .match:hover {
   background: #f6f6ff;
 }
+.states,
+.resultName,
+.target,
+.try {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.states {
+  margin-top: 14px;
+}
+.states .state {
+  flex: 1;
+  font-size: 13px;
+  padding: 10px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+}
+.states b {
+  font-size: 19px;
+  line-height: 1;
+}
+.state {
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.state.ready {
+  color: #146348;
+  background: #daf6ed;
+}
+.state.elsewhere {
+  color: #6243ac;
+  background: #eee9ff;
+}
+.state.missing {
+  color: #9d391e;
+  background: #ffeee9;
+}
+.sourceTitle,
+.sourceRow small,
+.target {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #535b77;
+  overflow-wrap: anywhere;
+}
+.target code {
+  font-size: 12px;
+}
+.sourceLink {
+  color: var(--purple);
+  font-weight: 600;
+}
+.resultName {
+  justify-content: space-between;
+}
+.resultName b {
+  font-size: 14px;
+}
+.try {
+  margin: -8px 0 18px;
+}
+.bar {
+  flex-wrap: wrap;
+}
+dialog:has(.sourceTitle) {
+  width: min(620px, 94vw);
+}
+dialog details {
+  margin-top: 16px;
+}
+dialog summary {
+  color: var(--purple);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+.inactive code {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.match span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 550px) {
+  .states .state {
+    font-size: 11px;
+    justify-content: start;
+    flex-direction: column;
+  }
+  .bar {
+    padding: 10px;
+    gap: 6px;
+  }
+  .bar .btn {
+    font-size: 12px;
+    padding: 8px;
+  }
+}
+
 #drop {
   position: fixed;
   inset: 12px;
