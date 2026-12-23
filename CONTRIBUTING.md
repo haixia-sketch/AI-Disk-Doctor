@@ -12,6 +12,8 @@ Try a small reproduction first. A synthetic workflow or a few harmless bytes sav
 
 Run `go test ./...`, `go vet ./...`, `node --check web/app.js` and `node --test tests/inspect.test.cjs`. The JavaScript tests need Node 22 or newer. Test both `web/index.html` and `go run .` after UI changes.
 
+Push and pull request checks run the tests on Windows and Linux. The Linux job also vets and cross-compiles the application and test binaries for Intel and Apple Silicon macOS. To run the tests on an actual Mac, use **Actions → Test and build → Run workflow** with the native macOS option checked. Hosted Mac capacity can be limited. A successful cross-build alone does not verify macOS runtime behavior.
+
 Keep scanning read-only. Never execute model files, resolve a path from workflow metadata, follow links into a different tree or label a file safe to delete based on a missing reference.
 
 ## Browser previews
