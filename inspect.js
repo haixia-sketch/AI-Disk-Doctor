@@ -7,6 +7,8 @@ async function inspect(file, status = {}) {
   const names = new Map()
   let pending = new Map()
   status.partial = false
+  status.required = []
+  status.disabled = []
   class LimitError extends Error {}
   const model = /\.(safetensors|gguf|ggml|ckpt|pt|pth|bin|onnx|tflite|pb|sft|pkl|pt2|mlmodel)$/i
   const ignored = new Set(['text', 'positive', 'negative', 'caption', 'description'])
@@ -19,34 +21,124 @@ async function inspect(file, status = {}) {
   function within(valid) {
     if (!valid) throw new LimitError('Workflow exceeds inspection limits')
   }
-  function visit(value, depth = 0, collect = false) {
-    within(depth < 128)
+  // Directory hints are labels only. Never pass one to a filesystem API.
+  const loaders = new Map(
+    Object.entries({
+      CheckpointLoaderSimple: 'checkpoints',
+      CheckpointLoader: 'checkpoints',
+      LoraLoader: 'loras',
+      LoraLoaderModelOnly: 'loras',
+      VAELoader: 'vae',
+      ControlNetLoader: 'controlnet',
+      UNETLoader: 'diffusion_models',
+      CLIPLoader: 'text_encoders',
+      DualCLIPLoader: 'text_encoders',
+      TripleCLIPLoader: 'text_encoders',
+      CLIPVisionLoader: 'clip_vision',
+      UpscaleModelLoader: 'upscale_models',
+    }),
+  )
+  function safeLink(raw) {
     if (
-      typeof value === 'string' &&
-      collect &&
-      model.test(value) &&
-      !value.includes('://') &&
-      !/[\0\r\n]/.test(value)
-    ) {
-      const name = value.slice(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1)
-      if (name.lastIndexOf('.') < 1 || name.length > 1024) return
-      within(++candidates <= 16384)
-      if (!pending.has(name.toLowerCase())) pending.set(name.toLowerCase(), name)
-    } else if (Array.isArray(value)) {
-      for (const item of value) visit(item, depth + 1, collect)
+      typeof raw !== 'string' ||
+      raw.length > 2048 ||
+      !/^[\x21-\x7e]+$/.test(raw) ||
+      !/^https:\/\/(huggingface\.co|civitai\.com)\//i.test(raw) ||
+      raw.includes('\\')
+    )
+      return ''
+    try {
+      const u = new URL(raw)
+      if (
+        u.protocol !== 'https:' ||
+        u.username ||
+        u.password ||
+        u.port ||
+        !['huggingface.co', 'civitai.com'].includes(u.hostname)
+      )
+        return ''
+      return u.href
+    } catch {
+      return ''
+    }
+  }
+  function hint(raw, off, dir = '', url = '', declared = false) {
+    if (
+      typeof raw !== 'string' ||
+      !model.test(raw) ||
+      raw.includes('://') ||
+      /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(raw)
+    )
+      return
+    const name = raw.slice(Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\')) + 1)
+    if (name.lastIndexOf('.') < 1 || name.length > 1024) return
+    within(++candidates <= 16384)
+    const key = name.toLowerCase()
+    const directory = typeof dir === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(dir) ? dir : ''
+    const prior = pending.get(key)
+    if (prior && !prior.off && off) return
+    if (prior && prior.off === off) {
+      prior.url ||= safeLink(url)
+      if ((declared || !prior.directory) && directory) prior.directory = directory
+      return
+    }
+    pending.set(key, { name, off, directory, url: safeLink(url) })
+  }
+  function visit(value, depth = 0, collect = false, disabled = false, folder = '') {
+    within(depth < 128)
+    if (typeof value === 'string' && collect) hint(value, disabled, folder)
+    else if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1, collect, disabled, folder)
     } else if (value && typeof value === 'object') {
+      const off =
+        disabled ||
+        value.mode === 2 ||
+        value.mode === 4 ||
+        value.on === false ||
+        value.enabled === false ||
+        value.disabled === true
+      const api = typeof value.class_type === 'string' && value.class_type
+      const ui = typeof value.type === 'string' && value.type
+      const dir = loaders.get(api || ui) || folder
+      const declarations = value.properties?.models
+      const scoped = Array.isArray(declarations) && (api || ui)
+      const outer = pending
+      if (scoped) pending = new Map()
       for (const key of Object.keys(value)) {
-        let include = collect && !ignored.has(key)
-        if (key === 'inputs') include = typeof value.class_type === 'string' && !!value.class_type
-        if (key === 'widgets_values')
-          include =
-            typeof value.type === 'string' &&
-            !['', 'Note', 'MarkdownNote', 'CLIPTextEncode'].includes(value.type)
-        visit(value[key], depth + 1, include)
+        let include =
+          collect &&
+          !ignored.has(key) &&
+          !['type', 'class_type', 'url', 'directory', 'properties'].includes(key)
+        if (key === 'inputs') include = !!api
+        if (key === 'widgets_values') include = ui && !['Note', 'MarkdownNote', 'CLIPTextEncode'].includes(ui)
+        visit(value[key], depth + 1, include, off, dir)
+      }
+      if (scoped) {
+        for (const m of declarations) {
+          if (!m || typeof m.name !== 'string') continue
+          const key = m.name.split(/[\\/]/).pop().toLowerCase()
+          hint(
+            m.name,
+            off || !!pending.get(key)?.off || m.on === false || m.enabled === false || m.disabled === true,
+            m.directory || dir,
+            m.url,
+            true,
+          )
+        }
+        const children = pending
+        pending = outer
+        for (const [key, child] of children) merge(pending, key, child)
       }
     }
   }
-
+  function merge(map, key, item) {
+    const prev = map.get(key)
+    if (!prev || (prev.off && !item.off)) map.set(key, item)
+    else if (prev.off === item.off) {
+      prev.url ||= item.url
+      if (item.directory) prev.directory = item.directory
+    }
+  }
   function normalizeNumbers(text) {
     let quoted = false,
       last = 0,
@@ -74,10 +166,10 @@ async function inspect(file, status = {}) {
     return last ? result + text.slice(last) : text
   }
 
-  async function parse(data, compressed = false) {
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    let text = ''
+  async function parse(data, compressed = false, latinFallback = false) {
     if (compressed) {
+      const blocks = []
+      const before = remaining
       // Small input blocks also bound how much one inflate step can produce.
       let at = 0
       const source = new ReadableStream({
@@ -94,20 +186,32 @@ async function inspect(file, status = {}) {
           if (done) break
           remaining -= value.length
           within(remaining >= 0)
-          text += decoder.decode(value, { stream: true })
+          blocks.push(value)
         }
-        text += decoder.decode()
+        data = new Uint8Array(before - remaining)
+        let cursor = 0
+        for (const block of blocks) {
+          data.set(block, cursor)
+          cursor += block.length
+        }
       } finally {
         await reader.cancel()
       }
     } else {
       remaining -= data.length
       within(remaining >= 0)
-      text = decoder.decode(data)
+    }
+    let text = ''
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+    } catch (error) {
+      if (!latinFallback) throw error
+      // TextDecoder('latin1') aliases Windows-1252 in browsers.
+      for (let i = 0; i < data.length; i += 4096) text += String.fromCharCode(...data.subarray(i, i + 4096))
     }
     pending = new Map()
     visit(JSON.parse(normalizeNumbers(text)))
-    for (const [key, name] of pending) if (!names.has(key)) names.set(key, name)
+    for (const [key, item] of pending) merge(names, key, item)
   }
 
   // Only verify the CRC for chunks we consume. Never read IDAT payloads.
@@ -171,7 +275,7 @@ async function inspect(file, status = {}) {
             data = data.subarray(end + 1)
           }
         }
-        await parse(data, compressed)
+        await parse(data, compressed, kind !== 'iTXt')
         valid = true
       } catch (error) {
         if (error instanceof LimitError) throw error
@@ -191,7 +295,51 @@ async function inspect(file, status = {}) {
     within(file.size <= limit)
     await parse(await read(0, file.size))
   }
-  return [...names.values()].sort()
+  for (const item of [...names.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    ;(item.off ? status.disabled : status.required).push(item)
+  }
+  return status.required.map((m) => m.name)
+}
+
+// A same-name file on another drive is a lead only. Never open, copy or
+// download anything. Snapshot names map back to the actual observed blob.
+inspect.match = function (required, inventory) {
+  const byName = new Map(
+    required.map((m) => [
+      m.name.toLowerCase(),
+      { ...m, state: inventory ? 'missing' : 'list', hits: [], count: 0 },
+    ]),
+  )
+  for (const model of inventory || []) {
+    const seen = new Set()
+    const add = (name, path, snapshot = false) => {
+      const key = name.split(/[\\/]/).pop().toLowerCase()
+      const result = byName.get(key)
+      const ref = key + '\0' + path
+      if (!result || seen.has(ref)) return
+      seen.add(ref)
+      const parts = path.replace(/\\/g, '/').toLowerCase().split('/')
+      const dir = result.directory.toLowerCase()
+      const ready =
+        !snapshot &&
+        !!dir &&
+        parts.some(
+          (s, i) =>
+            /^comfyui(?:$|[-_])/.test(s) &&
+            parts[i + 1] === 'models' &&
+            parts[i + 2] === dir &&
+            i + 3 < parts.length,
+        )
+      if (ready || result.state !== 'ready') result.state = ready ? 'ready' : 'elsewhere'
+      result.count++
+      if (ready) result.hits.unshift({ id: model.id, path, ready })
+      else if (result.hits.length < 12) result.hits.push({ id: model.id, path, ready })
+      if (result.hits.length > 12) result.hits.pop()
+    }
+    for (const p of [model.path, ...(model.aliases || [])]) add(p, p)
+    for (const snapshot of model.snapshotNames || []) add(snapshot, model.path, true)
+  }
+  return [...byName.values()]
 }
 
 if (typeof module !== 'undefined') module.exports = inspect
