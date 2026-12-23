@@ -10,7 +10,8 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # Run on Intel while the hosted macOS ARM pool is capacity constrained.
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,6 +26,14 @@ jobs:
           node-version: '22'
       - run: go vet ./...
       - run: go test -count=1 ./...
+      - name: Check the Apple Silicon build
+        if: runner.os == 'macOS'
+        env:
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/ai-disk-doctor-arm64" .
       - run: node --test tests/inspect.test.cjs
       - run: node --check web/app.js
       - run: node scripts/standalone.cjs
