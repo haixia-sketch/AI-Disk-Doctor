@@ -42,6 +42,7 @@ test('node metadata, nested subgraphs, switches and duplicate active references'
   const nodes = [
     {
       type: 'NewLoader',
+      widgets_values: ['declared.safetensors'],
       properties: {
         models: [
           {
@@ -83,7 +84,11 @@ test('node metadata, nested subgraphs, switches and duplicate active references'
     ])
     assert.deepEqual(
       status.disabled.map((x) => x.name),
-      ['bypassed.pt', 'disabled.bin', 'muted.pt', 'off.pt', 'off2.pt'],
+      ['bypassed.pt', 'disabled.bin', 'off.pt', 'off2.pt'],
+    )
+    assert.deepEqual(
+      status.declared.map((x) => x.name),
+      ['muted.pt'],
     )
     assert.equal(status.required[2].directory, 'loras')
     assert.equal(status.required[2].url, 'https://huggingface.co/example/repo')
@@ -107,6 +112,7 @@ test('workflow links use an exact HTTPS allowlist and directories remain single 
     nodes: [
       {
         type: 'Loader',
+        widgets_values: urls.map((url, i) => String(i).padStart(2, '0') + '.pt'),
         properties: {
           models: urls.map((url, i) => ({
             url,
@@ -144,6 +150,78 @@ test('inventory match checks aliases, hints, real folders, missing scope and dem
   )
   assert.equal(hits[0].hits[0].path, disk[0].aliases[0])
   assert.equal(hits[4].hits[0].path, disk[2].path)
+})
+
+test('six in place, one elsewhere and one absent, excluding stale template metadata', async () => {
+  const node = (type, name, props = []) => ({ type, widgets_values: [name], properties: { models: props } })
+  const nodes = [
+    node('UNETLoader', 'flux.safetensors'),
+    node('CLIPLoader', 't5.safetensors'),
+    node('Power Lora Loader (rgthree)', { on: true, lora: 'mine.safetensors' }, [
+      { name: 'template-default.safetensors', url: 'https://huggingface.co/old' },
+    ]),
+    node('UnetLoaderGGUF', 'unet.gguf'),
+    node('ControlNetLoader', 'cn.pt'),
+    node('Custom', 'custom.pt'),
+    node('VAELoader', 'ae.safetensors'),
+    node('LoraLoader', 'gone.safetensors'),
+    { type: 'Loader', properties: { models: [{ name: 'declared.pt' }] } },
+  ]
+  const status = {}
+  const names = await inspect(file('test.json', JSON.stringify({ nodes })), status)
+  assert.equal(names.length, 8)
+  assert.deepEqual(
+    status.declared.map((x) => x.name),
+    ['declared.pt'],
+  )
+  assert(!JSON.stringify(status).includes('template-default'))
+  const disk = [
+    'unet/flux.safetensors',
+    'clip/t5.safetensors',
+    'loras/mine.safetensors',
+    'unet/unet.gguf',
+    't2i_adapter/cn.pt',
+    'custom/custom.pt',
+  ].map((s, id) => ({ id, path: 'D:/ComfyUI/models/' + s }))
+  disk.push({ id: 6, path: 'E:/Backup/ae.safetensors' })
+  const matches = inspect.match(status.required, disk)
+  assert.equal(matches.filter((x) => x.state === 'ready').length, 6)
+  assert.equal(matches.filter((x) => x.checkDirectory).length, 1)
+  assert.deepEqual(
+    matches.filter((x) => x.state === 'elsewhere').map((x) => x.name),
+    ['ae.safetensors'],
+  )
+  assert.deepEqual(
+    matches.filter((x) => x.state === 'missing').map((x) => x.name),
+    ['gone.safetensors'],
+  )
+})
+test('legacy labels work in reverse, all GGUF loaders provide folder hints', async () => {
+  for (const [label, dir] of [
+    ['unet', 'diffusion_models'],
+    ['clip', 'text_encoders'],
+    ['t2i_adapter', 'controlnet'],
+  ]) {
+    const [result] = inspect.match(
+      [{ name: 'x.pt', directory: label }],
+      [{ id: 1, path: '/ComfyUI/models/' + dir + '/x.pt' }],
+    )
+    assert.equal(result.state, 'ready')
+  }
+  for (const type of [
+    'UnetLoaderGGUFAdvanced',
+    'CLIPLoaderGGUF',
+    'DualCLIPLoaderGGUF',
+    'TripleCLIPLoaderGGUF',
+    'QuadrupleCLIPLoaderGGUF',
+  ]) {
+    const status = {}
+    await inspect(
+      file('w.json', JSON.stringify({ 1: { class_type: type, inputs: { name: 'x.gguf' } } })),
+      status,
+    )
+    assert.equal(status.required[0].directory, type.startsWith('Unet') ? 'diffusion_models' : 'text_encoders')
+  }
 })
 
 test('standalone workflow, API graph, and unrelated data', async () => {

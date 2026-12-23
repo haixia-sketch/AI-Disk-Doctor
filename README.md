@@ -12,8 +12,8 @@ Drop the original PNG or a workflow JSON. Scan the folders you choose, even acro
 
 | Result | What to check |
 | --- | --- |
-| **In place** | A same-name file is in a standard ComfyUI model folder matching the directory hint. Verify the version and selected subfolder. |
-| **Elsewhere** | An alias, snapshot or file matches the name. Inspect its location before downloading another copy. Unknown destination folders also land here. |
+| **In place** | A same-name file is in a matching ComfyUI folder. When the loader is unknown, **In ComfyUI · verify folder** flags a file in the model tree for manual checking. Verify the version and selected subfolder. |
+| **Elsewhere** | A same-name file, alias or snapshot was found outside the expected location. Inspect its path before downloading another copy. |
 | **Not found** | No matching name was found in the selected folders. **Copy missing** copies just those basenames. |
 
 The desktop scanner is read-only. It also compares duplicate files by content. It cannot verify node execution, custom model paths, VRAM or whether the whole graph will run.
@@ -40,6 +40,8 @@ The desktop scanner is read-only. It also compares duplicate files by content. I
 The scanner groups physical files by size, samples large candidates, and verifies surviving groups with full SHA-256. It rechecks identity, timestamps and sizes. Logical sizes use decimal units. Compression, sparse files, external hard links or filesystem deduplication can change actual disk usage. **An identical file at another path may not satisfy a workflow.**
 
 ## Coverage and limits
+
+- The inspector recognizes [ComfyUI's folder aliases](https://github.com/Comfy-Org/ComfyUI/blob/master/folder_paths.py), [GGUF loaders](https://github.com/city96/ComfyUI-GGUF/blob/main/nodes.py) and the [rgthree Power Lora Loader](https://github.com/rgthree/rgthree-comfy/blob/main/py/power_lora_loader.py). The workflow's selected filename takes precedence over template defaults. Declarations without a selection appear separately. The model list marks disabled-only references.
 
 - The browser lists required filenames, hints and workflow-supplied links. Only the built-in example simulates a scan. To compare against your files, use **Scan & match** in the desktop app. Labels come from `properties.models` or common loader types. A directory hint never becomes a filesystem operation. Only HTTPS links on `huggingface.co` and `civitai.com` are shown. Check each address before clicking. A site may redirect or start a download.
 - The inspector separates bypassed and muted nodes (modes 4 and 2) and explicit off switches. Active references take priority for shared basenames. Nested subgraph definitions are inspected even if disconnected. This is a dependency estimate.
