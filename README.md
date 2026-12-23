@@ -33,6 +33,9 @@ The scanner groups physical files by size, samples large candidates, and verifie
 
 ## Coverage and limits
 
+- **Ollama and Hugging Face names.** Include both the Ollama `manifests` and `blobs` directories to resolve shared layer and config tags. A cache name describes a reference, not a verified file digest. Hugging Face blobs show the repository name and, when available, matching filenames from same-repository snapshot symlinks. Link targets are never opened via those symlinks.
+- **Metadata recovery.** Bare `NaN`, `Infinity` and `-Infinity` values are treated as null. If a PNG has one damaged prompt or workflow block, valid blocks are retained with a partial-read notice. Framing and size limits still apply. Hugging Face cache JSON and other JSON files over 8 MiB have separate counters in scan details.
+
 - Recognizes common ComfyUI, Hugging Face Hub, LM Studio and Ollama directory layouts. Includes common weight formats such as Safetensors, GGUF, CKPT, ONNX and PyTorch. Cache blobs can include auxiliary data. App attribution is a path heuristic.
 - Reads ComfyUI UI graphs and API prompts from JSON and PNG text chunks. It matches basenames without case or directory. Two versions can share a name. Stripped metadata, custom nodes, renamed models and hash-only blobs can obscure a match. A recorded node may never have run. **No match does not mean unused.**
 - Skips symlinks, Windows reparse points, empty model files, common virtual environments, Git metadata and dependency directories. Select the real model location if an app uses links. Avoid changing files during a scan.

@@ -171,7 +171,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.1.0${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.1.1${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -418,8 +418,8 @@ function scanSummary() {
     t('Scan details', '扫描详情'),
     `<p>${num(data.report.files)} ${t('files scanned', '个文件已扫描')} · ${linked} ${t('models with hard links', '个模型含硬链接')}</p>
   ${data.roots.map(pathLine).join('')}
-  ${data.report.cacheJson?`<p>${t('Hugging Face JSON excluded','未作为工作流读取的 Hugging Face JSON')} · ${num(data.report.cacheJson)}</p>`:''}
-  ${data.report.largeJson?`<p>${t('Other JSON above 8 MiB','其他大于 8 MiB 的 JSON')} · ${num(data.report.largeJson)}</p>`:''}
+  ${data.report.cacheJson ? `<p>${t('Hugging Face JSON excluded', '未作为工作流读取的 Hugging Face JSON')} · ${num(data.report.cacheJson)}</p>` : ''}
+  ${data.report.largeJson ? `<p>${t('Other JSON above 8 MiB', '其他大于 8 MiB 的 JSON')} · ${num(data.report.largeJson)}</p>` : ''}
   ${data.report.partial ? `<h4>${t('Partially read PNGs', '部分元数据无法读取的 PNG')} · ${data.report.partial}</h4>${(data.report.partialExamples || []).map(pathLine).join('')}` : ''}
   <h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
   <p>${t('Includes excluded directories, links, unreadable files and unsupported metadata. Up to 12 warnings appear below.', '包括排除的目录、链接、无法读取的文件和无法解析的元数据。下方最多显示 12 条警告。')}</p>
@@ -454,7 +454,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.1.0', summary }
+  const report = { demo, version: '0.1.1', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))

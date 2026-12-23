@@ -35,6 +35,9 @@ Windows x64 用户下载 [AI-Disk-Doctor.exe](https://github.com/haixia-sketch/A
 
 ## 支持范围与限制
 
+- **缓存名称。** 同时扫描 Ollama 的 `manifests` 和 `blobs` 目录可显示共享层与配置文件的多个模型标签。标签只表示清单引用，不能用作文件内容校验。Hugging Face 缓存显示仓库名，能从同仓库快照符号链接识别文件名时也会列出，程序不会通过链接打开目标。
+- **元数据恢复。** 字符串外独立的 `NaN`、`Infinity`、`-Infinity` 按空值处理。PNG 的某个提示或工作流块损坏时保留正常块的结果，并提示部分元数据无法读取。文件结构和大小限制仍然有效。扫描详情中单独统计 Hugging Face 缓存 JSON 和其他超过 8 MiB 的 JSON。
+
 - 按目录和扩展名推测 ComfyUI、Hugging Face Hub、LM Studio、Ollama 及其他模型来源。支持 Safetensors、GGUF、CKPT、ONNX、PyTorch 等格式。缓存中也可能含有辅助文件。
 - 识别 ComfyUI 工作流、API 提示图及 PNG 的文本元数据。按文件名匹配，忽略大小写和目录。同名不同版本会造成歧义，模型改名、元数据丢失、自定义节点和哈希文件名都可能导致漏检。工作流中的节点也可能从未执行。**没有匹配到引用不能证明模型闲置。**
 - 跳过符号链接、Windows 目录联接等重解析点、空模型、常用虚拟环境和依赖目录。若软件使用链接，请选择实际目录。扫描时尽量暂停写入。
