@@ -14,6 +14,10 @@ Run `go test ./...`, `go vet ./...`, `node --check web/app.js` and `node --test 
 
 Keep scanning read-only. Never execute model files, resolve a path from workflow metadata, follow links into a different tree or label a file safe to delete based on a missing reference.
 
+## Browser previews
+
+Use `node scripts/standalone.cjs` to generate the offline HTML file. Use `node scripts/pages.cjs OWNER/REPO` to build a static site in `dist/pages` with repository and release links. Both commands run locally and leave the original web assets intact. For a hosted preview, check that the sample workflow downloads, both model names appear after dropping it onto the page, and no requests are sent when parsing a file.
+
 ## Manual check
 
 1. Put two byte-identical small files called `aurora.safetensors` and `copy.gguf` in a temporary folder. Copy [the example](examples/workflow.json) into it.

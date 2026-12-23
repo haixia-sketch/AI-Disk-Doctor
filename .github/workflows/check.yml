@@ -1,5 +1,9 @@
 name: Test and build
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -9,24 +13,27 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - run: go vet ./...
       - run: go test -count=1 ./...
       - run: node --test tests/inspect.test.cjs
       - run: node --check web/app.js
+      - run: node scripts/standalone.cjs
+      - run: node scripts/pages.cjs "${{ github.repository }}"
+      - run: node --check dist/pages/app.js
       - name: Build Windows portable app
         if: runner.os == 'Windows'
         run: go build -trimpath -buildvcs=false -ldflags="-s -w -H=windowsgui" -o AI-Disk-Doctor.exe .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Windows'
         with:
           name: AI-Disk-Doctor-Windows-x64
