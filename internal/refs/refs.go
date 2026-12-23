@@ -41,27 +41,39 @@ func Read(filename string) ([]string, error) {
 
 // ReadWithStatus distinguishes a partially recovered PNG from a failed file.
 func ReadWithStatus(filename string) ([]string, bool, error) {
+	result, err := Inspect(filename)
+	return result.Active, result.Partial, err
+}
+
+// Result keeps template metadata separate from actual selected values.
+// Within one source an active selection takes precedence over a disabled one.
+type Result struct {
+	Active, Disabled, Declared []string
+	Partial                    bool
+}
+
+func Inspect(filename string) (Result, error) {
 	ext := strings.ToLower(path.Ext(filename))
 	if ext != ".png" && ext != ".json" {
-		return nil, false, nil
+		return Result{}, nil
 	}
 	f, err := os.Open(filename)
 	if err != nil {
-		return nil, false, err
+		return Result{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		return Result{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, errors.New("not a regular file")
+		return Result{}, errors.New("not a regular file")
 	}
-	g := graph{remaining: maxMetadata, seen: make(map[string]string)}
+	g := graph{remaining: maxMetadata}
 	if ext == ".png" {
 		err = g.png(f, info.Size())
 	} else if info.Size() > maxMetadata {
-		return nil, false, errLimit
+		return Result{}, errLimit
 	} else {
 		var data []byte
 		data, err = io.ReadAll(io.LimitReader(f, maxMetadata+1))
@@ -70,14 +82,31 @@ func ReadWithStatus(filename string) ([]string, bool, error) {
 		}
 	}
 	if err != nil {
-		return nil, false, err
+		return Result{}, err
 	}
-	var names []string
-	for _, name := range g.seen {
-		names = append(names, name)
+	seen := make(map[string]candidate)
+	for _, c := range g.found {
+		k := strings.ToLower(c.name)
+		old, ok := seen[k]
+		if !ok || old.declared && !c.declared || !old.declared && old.off && !c.off && !c.declared {
+			seen[k] = c
+		}
 	}
-	sort.Strings(names)
-	return names, g.partial, nil
+	out := Result{Partial: g.partial}
+	for _, c := range seen {
+		switch {
+		case c.declared:
+			out.Declared = append(out.Declared, c.name)
+		case c.off:
+			out.Disabled = append(out.Disabled, c.name)
+		default:
+			out.Active = append(out.Active, c.name)
+		}
+	}
+	sort.Strings(out.Active)
+	sort.Strings(out.Disabled)
+	sort.Strings(out.Declared)
+	return out, nil
 }
 
 type graph struct {
@@ -85,7 +114,6 @@ type graph struct {
 	partial    bool
 	remaining  int
 	candidates int
-	seen       map[string]string
 }
 
 func (g *graph) parse(data []byte) error {
@@ -118,15 +146,6 @@ func (g *graph) parseEncoded(data []byte, latinFallback bool) error {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("unexpected data after workflow")
-	}
-	for _, c := range g.found {
-		if c.off {
-			continue
-		}
-		key := strings.ToLower(c.name)
-		if _, ok := g.seen[key]; !ok {
-			g.seen[key] = c.name
-		}
 	}
 	return nil
 }
@@ -189,8 +208,9 @@ func normalizeNumbers(data []byte) []byte {
 // Avoid materializing arbitrary JSON trees. Hold only filename hints until
 // an object's type, mode and any per-widget switches have been read.
 type candidate struct {
-	name string
-	off  bool
+	declared bool
+	name     string
+	off      bool
 }
 
 func (g *graph) visit(dec *json.Decoder, depth int, collect *[]candidate, field string) (any, error) {
@@ -272,18 +292,12 @@ func (g *graph) visit(dec *json.Decoder, depth int, collect *[]candidate, field 
 		if uiType != "" && uiType != "Note" && uiType != "MarkdownNote" && uiType != "CLIPTextEncode" {
 			g.found = append(g.found, widgets...)
 		}
-		if uiType != "" || apiType != "" {
-			// A metadata entry must not switch a disabled LoRA back on.
-			inactive := map[string]bool{}
-			for _, c := range g.found[start:] {
-				if c.off {
-					inactive[strings.ToLower(c.name)] = true
-				}
-			}
+		// A template may still describe the original model after a user
+		// has changed the widget. Never turn declarations into requirements.
+		if (uiType != "" || apiType != "") && len(g.found) == start {
 			for _, c := range declared {
-				if !inactive[strings.ToLower(c.name)] {
-					g.found = append(g.found, c)
-				}
+				c.declared = true
+				g.found = append(g.found, c)
 			}
 		}
 		if off {

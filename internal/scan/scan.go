@@ -49,17 +49,19 @@ type Missing struct {
 // Model represents one physical file. Links includes hard links outside the
 // selected directories. Digest is present only for verified duplicate groups.
 type Model struct {
-	Roles         []string `json:"roles,omitempty"`
-	Labels        []string `json:"labels,omitempty"`
-	SnapshotNames []string `json:"snapshotNames,omitempty"`
-	Path          string   `json:"path"`
-	Size          int64    `json:"size"`
-	App           string   `json:"app"`
-	Links         int      `json:"links"`
-	Aliases       []string `json:"aliases"`
-	Digest        string   `json:"digest"`
-	Refs          int      `json:"refs"`
-	Examples      []string `json:"examples"`
+	DisabledRefs     int      `json:"disabledRefs,omitempty"`
+	DisabledExamples []string `json:"disabledExamples,omitempty"`
+	Roles            []string `json:"roles,omitempty"`
+	Labels           []string `json:"labels,omitempty"`
+	SnapshotNames    []string `json:"snapshotNames,omitempty"`
+	Path             string   `json:"path"`
+	Size             int64    `json:"size"`
+	App              string   `json:"app"`
+	Links            int      `json:"links"`
+	Aliases          []string `json:"aliases"`
+	Digest           string   `json:"digest"`
+	Refs             int      `json:"refs"`
+	Examples         []string `json:"examples"`
 }
 
 const (
@@ -372,24 +374,24 @@ func (s *scanner) references() {
 			s.report.Skipped++
 			continue
 		}
-		names, partial, err := refs.ReadWithStatus(path)
+		result, err := refs.Inspect(path)
 		if err != nil {
 			s.warn(path, err)
 			continue
 		}
-		if partial {
+		if result.Partial {
 			s.report.Partial++
 			if len(s.report.PartialExamples) < 5 {
 				s.report.PartialExamples = append(s.report.PartialExamples, path)
 			}
 		}
-		if len(names) == 0 {
+		if len(result.Active) == 0 && len(result.Disabled) == 0 {
 			continue
 		}
 		s.report.Sources++
 		// Count a source once per physical model, even if it names aliases.
 		seen := make(map[int]bool)
-		for _, name := range names {
+		for _, name := range result.Active {
 			key := strings.ToLower(name)
 			matches := byName[key]
 			if len(matches) == 0 {
@@ -419,6 +421,19 @@ func (s *scanner) references() {
 				m.Refs++
 				if len(m.Examples) < 5 {
 					m.Examples = append(m.Examples, path)
+				}
+			}
+		}
+		for _, name := range result.Disabled {
+			for _, idx := range byName[strings.ToLower(name)] {
+				if seen[idx] {
+					continue
+				}
+				seen[idx] = true
+				m := &s.report.Models[idx]
+				m.DisabledRefs++
+				if len(m.DisabledExamples) < 5 {
+					m.DisabledExamples = append(m.DisabledExamples, path)
 				}
 			}
 		}

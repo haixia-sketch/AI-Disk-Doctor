@@ -68,7 +68,7 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 			}
 			// Parse into a separate map. Never keep names from a malformed
 			// chunk, even when its first complete object looked valid.
-			child := graph{remaining: g.remaining, candidates: g.candidates, seen: make(map[string]string)}
+			child := graph{remaining: g.remaining, candidates: g.candidates}
 			err := child.text(kind, data[k+1:n])
 			g.remaining, g.candidates = child.remaining, child.candidates
 			if errors.Is(err, errLimit) {
@@ -79,11 +79,7 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 				continue
 			}
 			valid = true
-			for key, name := range child.seen {
-				if _, ok := g.seen[key]; !ok {
-					g.seen[key] = name
-				}
-			}
+			g.found = append(g.found, child.found...)
 		}
 	}
 	return errLimit

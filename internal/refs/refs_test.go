@@ -51,8 +51,8 @@ func TestPropertiesAndDisabledNodes(t *testing.T) {
 	{"properties":{"models":[{"name":"unrelated.pt"}]}}
 	]}]}}`
 	for _, p := range []string{file(t, ".json", []byte(w)), file(t, ".png", fixture(t, chunk("tEXt", "workflow\x00"+w)))} {
-		got, err := Read(p)
-		if err != nil || !slices.Equal(got, []string{"SHARED.pt", "active.bin", "declared.safetensors", "on.pt"}) {
+		got, err := Inspect(p)
+		if err != nil || !slices.Equal(got.Active, []string{"SHARED.pt", "active.bin", "on.pt"}) || !slices.Equal(got.Declared, []string{"declared.safetensors", "muted.pt"}) || !slices.Equal(got.Disabled, []string{"bypassed.pt", "disabled.bin", "off.pt", "off2.pt"}) {
 			t.Fatal(got, err)
 		}
 	}

@@ -12,6 +12,21 @@ import (
 	"testing"
 )
 
+func TestSelectedModelsBeatStaleTemplatesAndDisabledStayVisible(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "ComfyUI/models/loras/mine.safetensors", []byte("mine"))
+	put(t, dir, "ComfyUI/models/loras/disabled.pt", []byte("off"))
+	put(t, dir, "workflow.json", []byte(`{"nodes":[
+	{"type":"LoraLoader","properties":{"models":[{"name":"template-default.safetensors"}]},"widgets_values":["mine.safetensors"]},
+	{"type":"LoraLoader","properties":{"models":[{"name":"not-confirmed.pt"}]}},
+	{"type":"LoraLoader","mode":4,"widgets_values":["disabled.pt","absent-disabled.pt"]},
+	{"type":"Loader","widgets_values":["gone.safetensors"]}]}`))
+	r, err := Run(context.Background(), []string{dir}, nil)
+	if err != nil || len(r.Models) != 2 || len(r.Missing) != 1 || r.Missing[0].Name != "gone.safetensors" || r.Models[0].Refs != 1 || r.Models[1].Refs != 0 || r.Models[1].DisabledRefs != 1 || len(r.Models[1].DisabledExamples) != 1 {
+		t.Fatalf("report=%+v err=%v", r, err)
+	}
+}
+
 func put(t *testing.T, root, name string, data []byte) string {
 	t.Helper()
 	path := filepath.Join(root, name)
