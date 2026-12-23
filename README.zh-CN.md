@@ -1,6 +1,6 @@
 # AI Disk Doctor
 
-[English](README.md) · [示例工作流](examples/workflow.json) · [贡献指南](CONTRIBUTING.md)
+[**在线体验**](https://haixia-sketch.github.io/AI-Disk-Doctor/) · [**下载 Windows 版**](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest) · [English](README.md) · [贡献指南](CONTRIBUTING.md)
 
 **跨硬盘找出重复模型，再从一张 ComfyUI 原图反查工作流里写了哪些模型。**
 
@@ -12,11 +12,11 @@
 
 ## 先试一张图
 
-下载源码，双击打开 [web/index.html](web/index.html)。拖入 ComfyUI 原始 PNG 或工作流 JSON，浏览器会在本地解析模型名。也可以拖入 [examples/workflow.json](examples/workflow.json)，应看到 `aurora.safetensors` 和 `ink-lines.safetensors` 两个名称。这个功能无需安装模型或启动服务。
+打开[在线演示](https://haixia-sketch.github.io/AI-Disk-Doctor/)或下载[离线单文件网页](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.html)。拖入 ComfyUI 原始 PNG 或工作流 JSON，浏览器会在本地解析模型名。也可以拖入[示例工作流](https://haixia-sketch.github.io/AI-Disk-Doctor/workflow.json)，应看到 `aurora.safetensors` 和 `ink-lines.safetensors` 两个名称。这个功能无需安装模型或启动服务。
 
 ## 扫描本机模型
 
-Windows x64 用户运行发行包中的 `AI-Disk-Doctor.exe`，也可以按下方命令从源码构建。程序会用默认浏览器打开本机页面。
+Windows x64 用户下载 [AI-Disk-Doctor.exe](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.exe)，也可以按下方命令从源码构建。程序目前未签名，运行后会用默认浏览器打开本机页面。
 
 1. 点击 **选择目录**，添加模型文件夹。可以跨盘多选，建议同时添加 ComfyUI 的原始 PNG 输出和工作流目录。
 2. 点击 **开始扫描**。进入 **重复模型**，查看完整 SHA-256 一致的文件，核对每份副本的路径、硬链接及最多 5 个引用来源示例。

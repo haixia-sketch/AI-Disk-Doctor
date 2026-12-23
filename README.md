@@ -1,6 +1,6 @@
 # AI Disk Doctor
 
-[简体中文](README.zh-CN.md) · [Try a sample workflow](examples/workflow.json) · [Contributing](CONTRIBUTING.md)
+[**Try the browser demo**](https://haixia-sketch.github.io/AI-Disk-Doctor/) · [**Download for Windows**](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest) · [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md)
 
 **Find duplicate AI models across drives. Drop in a ComfyUI image to see which files its workflow mentions.**
 
@@ -12,9 +12,9 @@ If a 24 GB checkpoint shows up in three folders, you might have three real copie
 
 ## Try it in a minute
 
-**Just inspect an image.** Download the source and open [web/index.html](web/index.html) in a recent browser. Drop an original ComfyUI PNG or a workflow JSON onto the page. If you don't have one, try [examples/workflow.json](examples/workflow.json). It lists `aurora.safetensors` and `ink-lines.safetensors`. The browser reads metadata locally. No server or model installation is required.
+**Just inspect an image.** Open the [live demo](https://haixia-sketch.github.io/AI-Disk-Doctor/) or download [the offline HTML file](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.html). Drop an original ComfyUI PNG or a workflow JSON onto the page. If you don't have one, try [the sample workflow](https://haixia-sketch.github.io/AI-Disk-Doctor/workflow.json). It lists `aurora.safetensors` and `ink-lines.safetensors`. The browser reads metadata locally. No model installation is required.
 
-**Scan your library on Windows x64.** Start `AI-Disk-Doctor.exe` from the release package or build it below. The app opens a private local dashboard in your default browser.
+**Scan your library on Windows x64.** Download [AI-Disk-Doctor.exe](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.exe) or build it below. The executable is unsigned. The app opens a private local dashboard in your default browser.
 
 1. Click **Scan folders**. Pick model folders on one or more drives, plus ComfyUI output and workflow folders. Review the selection and start scanning.
 2. Click a duplicate group to compare file paths, hard links, SHA-256 and up to five example references per model.
