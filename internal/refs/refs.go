@@ -81,6 +81,7 @@ func ReadWithStatus(filename string) ([]string, bool, error) {
 }
 
 type graph struct {
+	found      []candidate
 	partial    bool
 	remaining  int
 	candidates int
@@ -112,11 +113,20 @@ func (g *graph) parseEncoded(data []byte, latinFallback bool) error {
 	data = normalizeNumbers(data)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	if _, err := g.visit(dec, 0, nil); err != nil {
+	if _, err := g.visit(dec, 0, nil, ""); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("unexpected data after workflow")
+	}
+	for _, c := range g.found {
+		if c.off {
+			continue
+		}
+		key := strings.ToLower(c.name)
+		if _, ok := g.seen[key]; !ok {
+			g.seen[key] = c.name
+		}
 	}
 	return nil
 }
@@ -176,82 +186,129 @@ func normalizeNumbers(data []byte) []byte {
 	return append(out, data[last:]...)
 }
 
-// Stream tokens to avoid materializing large maps or arrays. Node fields can
-// arrive in either order, so defer accepting names until the object closes.
-func (g *graph) visit(dec *json.Decoder, depth int, collect *[]string) (string, error) {
+// Avoid materializing arbitrary JSON trees. Hold only filename hints until
+// an object's type, mode and any per-widget switches have been read.
+type candidate struct {
+	name string
+	off  bool
+}
+
+func (g *graph) visit(dec *json.Decoder, depth int, collect *[]candidate, field string) (any, error) {
 	if depth >= 128 {
-		return "", errLimit
+		return nil, errLimit
 	}
 	tok, err := dec.Token()
 	if err != nil {
-		return "", err
-	}
-	if s, ok := tok.(string); ok {
-		if collect != nil && IsModel(s) && !strings.Contains(s, "://") && !strings.ContainsAny(s, "\x00\r\n") {
-			name := s[strings.LastIndexAny(s, "/\\")+1:]
-			if len(name) <= 1024 && name != path.Ext(name) {
-				g.candidates++
-				if g.candidates > 16384 {
-					return "", errLimit
-				}
-				*collect = append(*collect, strings.Clone(name))
-			}
-		}
-		return s, nil
+		return nil, err
 	}
 	switch tok {
 	case json.Delim('['):
+		if field == "models" {
+			field = "descriptor"
+		}
 		for dec.More() {
-			if _, err := g.visit(dec, depth+1, collect); err != nil {
-				return "", err
+			if _, err := g.visit(dec, depth+1, collect, field); err != nil {
+				return nil, err
 			}
 		}
 	case json.Delim('{'):
 		var apiType, uiType string
-		var inputs, widgets []string
+		var inputs, widgets, declared []candidate
+		start := len(g.found)
+		at := 0
+		if collect != nil {
+			at = len(*collect)
+		}
+		off := false
 		for dec.More() {
 			key, err := dec.Token()
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			dest := collect
+			scope := ""
 			switch key {
 			case "inputs":
 				dest = &inputs
 			case "widgets_values":
 				dest = &widgets
-			case "text", "positive", "negative", "caption", "description":
+			case "properties":
+				dest = &declared
+				scope = "properties"
+			case "models":
+				if field == "properties" {
+					scope = "models"
+				}
+			case "text", "positive", "negative", "caption", "description", "url", "directory", "type", "class_type":
 				dest = nil
 			}
-			value, err := g.visit(dec, depth+1, dest)
+			if field == "properties" && key != "models" || field == "descriptor" && key != "name" ||
+				field == "models" {
+				dest = nil
+			}
+			value, err := g.visit(dec, depth+1, dest, scope)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			switch key {
 			case "class_type":
-				apiType = value
+				apiType, _ = value.(string)
 			case "type":
-				uiType = value
+				uiType, _ = value.(string)
+			case "mode":
+				if n, ok := value.(json.Number); ok {
+					mode, _ := n.Float64()
+					off = off || mode == 2 || mode == 4
+				}
+			case "on", "enabled":
+				off = off || value == false
+			case "disabled":
+				off = off || value == true
 			}
 		}
 		if apiType != "" {
-			g.add(inputs)
+			g.found = append(g.found, inputs...)
 		}
 		if uiType != "" && uiType != "Note" && uiType != "MarkdownNote" && uiType != "CLIPTextEncode" {
-			g.add(widgets)
+			g.found = append(g.found, widgets...)
+		}
+		if uiType != "" || apiType != "" {
+			// A metadata entry must not switch a disabled LoRA back on.
+			inactive := map[string]bool{}
+			for _, c := range g.found[start:] {
+				if c.off {
+					inactive[strings.ToLower(c.name)] = true
+				}
+			}
+			for _, c := range declared {
+				if !inactive[strings.ToLower(c.name)] {
+					g.found = append(g.found, c)
+				}
+			}
+		}
+		if off {
+			for i := start; i < len(g.found); i++ {
+				g.found[i].off = true
+			}
+			if collect != nil {
+				for i := at; i < len(*collect); i++ {
+					(*collect)[i].off = true
+				}
+			}
 		}
 	default:
-		return "", nil
-	}
-	_, err = dec.Token() // closing bracket or brace
-	return "", err
-}
-
-func (g *graph) add(names []string) {
-	for _, name := range names {
-		k := strings.ToLower(name)
-		if _, ok := g.seen[k]; !ok {
-			g.seen[k] = name
+		if s, ok := tok.(string); ok && collect != nil && field == "" && IsModel(s) && !strings.Contains(s, "://") && !strings.ContainsAny(s, "\x00\r\n") {
+			name := s[strings.LastIndexAny(s, "/\\")+1:]
+			if len(name) <= 1024 && name != path.Ext(name) {
+				g.candidates++
+				if g.candidates > 16384 {
+					return nil, errLimit
+				}
+				*collect = append(*collect, candidate{name: strings.Clone(name)})
+			}
 		}
+		return tok, nil
 	}
+	_, err = dec.Token()
+	return nil, err
 }

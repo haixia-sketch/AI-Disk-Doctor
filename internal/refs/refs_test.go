@@ -38,6 +38,26 @@ func file(t *testing.T, ext string, data []byte) string {
 	return name
 }
 
+func TestPropertiesAndDisabledNodes(t *testing.T) {
+	w := `{"definitions":{"subgraphs":[{"nodes":[
+	{"properties":{"models":[{"name":"folder/declared.safetensors","directory":"bogus.pt","url":"not-a-url.pt"}],"other":"x.pt"},"type":"NewLoader"},
+	{"type":"LoraLoader","widgets_values":[{"lora":"off.pt","on":false},{"on":true,"lora":"on.pt"}],"properties":{"models":[{"name":"off.pt"}]}},
+	{"mode":4,"type":"Loader","widgets_values":["bypassed.pt"]},
+	{"type":"Loader","properties":{"models":[{"name":"muted.pt"}]},"mode":2},
+	{"type":"Loader","widgets_values":["shared.pt"],"enabled":false},
+	{"type":"Loader","widgets_values":["SHARED.pt"]},
+	{"class_type":"Foo","inputs":{"foo":{"lora":"off2.pt","on":false},"bar":"active.bin"}},
+	{"class_type":"Foo","inputs":{"model":"disabled.bin"},"disabled":true},
+	{"properties":{"models":[{"name":"unrelated.pt"}]}}
+	]}]}}`
+	for _, p := range []string{file(t, ".json", []byte(w)), file(t, ".png", fixture(t, chunk("tEXt", "workflow\x00"+w)))} {
+		got, err := Read(p)
+		if err != nil || !slices.Equal(got, []string{"SHARED.pt", "active.bin", "declared.safetensors", "on.pt"}) {
+			t.Fatal(got, err)
+		}
+	}
+}
+
 func TestJSON(t *testing.T) {
 	for _, tc := range []struct {
 		data string

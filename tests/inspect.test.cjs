@@ -38,6 +38,114 @@ const header = Buffer.concat([
 const pixels = chunk('IDAT', deflateSync(Buffer.from([0, 42])))
 const png = (...chunks) => Buffer.concat([header, pixels, ...chunks, chunk('IEND')])
 
+test('node metadata, nested subgraphs, switches and duplicate active references', async () => {
+  const nodes = [
+    {
+      type: 'NewLoader',
+      properties: {
+        models: [
+          {
+            name: 'folder/declared.safetensors',
+            directory: 'loras',
+            url: 'https://huggingface.co/example/repo',
+          },
+        ],
+        description: 'not-a-model.pt',
+      },
+    },
+    {
+      type: 'LoraLoader',
+      widgets_values: [
+        { on: false, lora: 'off.pt' },
+        { on: true, lora: 'on.pt' },
+      ],
+      properties: { models: [{ name: 'off.pt' }] },
+    },
+    { type: 'Manual', widgets_values: ['bypassed.pt'], mode: 4 },
+    { type: 'Muted', mode: 2, properties: { models: [{ name: 'muted.pt' }] } },
+    { type: 'Optional', enabled: false, widgets_values: ['shared.pt'] },
+    { type: 'Loader', widgets_values: ['SHARED.pt'] },
+    { class_type: 'Foo', inputs: { foo: { lora: 'off2.pt', on: false }, bar: 'active.bin' } },
+    { class_type: 'Foo', disabled: true, inputs: { model: 'disabled.bin' } },
+    { properties: { models: [{ name: 'unrelated.pt' }] } },
+  ]
+  const data = JSON.stringify({ definitions: { subgraphs: [{ nodes }] } })
+  for (const input of [
+    file('s.json', data),
+    file('s.png', png(chunk('zTXt', 'workflow\0\0', deflateSync(data)))),
+  ]) {
+    const status = {}
+    assert.deepEqual(await inspect(input, status), [
+      'SHARED.pt',
+      'active.bin',
+      'declared.safetensors',
+      'on.pt',
+    ])
+    assert.deepEqual(
+      status.disabled.map((x) => x.name),
+      ['bypassed.pt', 'disabled.bin', 'muted.pt', 'off.pt', 'off2.pt'],
+    )
+    assert.equal(status.required[2].directory, 'loras')
+    assert.equal(status.required[2].url, 'https://huggingface.co/example/repo')
+  }
+})
+test('workflow links use an exact HTTPS allowlist and directories remain single labels', async () => {
+  const urls = [
+    'https://huggingface.co/a',
+    'https://civitai.com/b',
+    'http://civitai.com/a',
+    'https://huggingface.co.localhost/test',
+    'https://huggingface.co@localhost/file',
+    'https://localhost@civitai.com/b',
+    'javascript:alert(1)',
+    'https://civitai.com:9010/a',
+    'https://civitai.com\\@example.org',
+    'https://huggingface.co./',
+    '//civitai.com/x',
+  ]
+  const data = {
+    nodes: [
+      {
+        type: 'Loader',
+        properties: {
+          models: urls.map((url, i) => ({
+            url,
+            name: String(i).padStart(2, '0') + '.pt',
+            directory: '../bad',
+          })),
+        },
+      },
+    ],
+  }
+  const status = {}
+  await inspect(file('x.json', JSON.stringify(data)), status)
+  assert.deepEqual(status.required.map((x) => x.url).filter(Boolean), urls.slice(0, 2))
+  assert(status.required.every((x) => x.directory === ''))
+})
+test('inventory match checks aliases, hints, real folders, missing scope and demo isolation', () => {
+  const required = ['base.pt', 'two.pt', 'three.pt', 'four.pt', 'five.pt', 'six.pt'].map((name) => ({
+    name,
+    directory: 'loras',
+  }))
+  const disk = [
+    { id: 0, path: 'D:\\Backup\\BASE.pt', aliases: ['C:\\ComfyUI\\models\\loras\\sub\\BASE.pt'] },
+    { id: 1, path: 'F:\\ComfyUI\\models\\old\\two.pt' },
+    { id: 2, path: '/app/hub/blobs/cc', snapshotNames: ['four.pt', 'five.pt'] },
+    { id: 3, path: '/app/Other/models/loras/six.pt' },
+  ]
+  assert.deepEqual(
+    inspect.match(required, null).map((r) => r.state),
+    required.map(() => 'list'),
+  )
+  const hits = inspect.match(required, disk)
+  assert.deepEqual(
+    hits.map((r) => r.state),
+    ['ready', 'elsewhere', 'missing', 'elsewhere', 'elsewhere', 'elsewhere'],
+  )
+  assert.equal(hits[0].hits[0].path, disk[0].aliases[0])
+  assert.equal(hits[4].hits[0].path, disk[2].path)
+})
+
 test('standalone workflow, API graph, and unrelated data', async () => {
   assert.deepEqual(await inspect(file('w.JSON', '\ufeff' + ui)), ['PASTEL.safetensors', '光.sft'])
   assert.deepEqual(await inspect(new Blob([api])), ['Pastel.safetensors'])
