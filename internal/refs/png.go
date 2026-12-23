@@ -20,6 +20,8 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 	}
 	offset := int64(8)
 	budget := int64(maxMetadata)
+	valid := false
+	var failed error
 	for chunk := 0; chunk < 65536; chunk++ {
 		if _, err := r.ReadAt(header[:], offset); err != nil {
 			return errPNG
@@ -36,6 +38,10 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 			if n != 0 {
 				return errPNG
 			}
+			if !valid {
+				return failed
+			}
+			g.partial = failed != nil
 			return nil
 		case "tEXt", "zTXt", "iTXt":
 			// Other apps can embed large XMP profiles. Skip unrelated keys.
@@ -57,10 +63,26 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 			}
 			crc := crc32.Update(crc32.ChecksumIEEE(header[4:]), crc32.IEEETable, data[:n])
 			if crc != binary.BigEndian.Uint32(data[n:]) {
-				return errPNG
+				failed = errPNG
+				continue
 			}
-			if err := g.text(kind, data[k+1:n]); err != nil {
-				return err
+			// Parse into a separate map. Never keep names from a malformed
+			// chunk, even when its first complete object looked valid.
+			child := graph{remaining: g.remaining, candidates: g.candidates, seen: make(map[string]string)}
+			err := child.text(kind, data[k+1:n])
+			g.remaining, g.candidates = child.remaining, child.candidates
+			if errors.Is(err, errLimit) {
+				return errLimit
+			}
+			if err != nil {
+				failed = err
+				continue
+			}
+			valid = true
+			for key, name := range child.seen {
+				if _, ok := g.seen[key]; !ok {
+					g.seen[key] = name
+				}
 			}
 		}
 	}
@@ -96,6 +118,10 @@ func (g *graph) text(kind string, data []byte) error {
 		defer z.Close()
 		data, err = io.ReadAll(io.LimitReader(z, int64(g.remaining)+1))
 		if err != nil {
+			g.remaining -= len(data)
+			if g.remaining < 0 {
+				return errLimit
+			}
 			return err
 		}
 	}

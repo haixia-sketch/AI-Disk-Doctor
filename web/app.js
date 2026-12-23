@@ -212,6 +212,7 @@ function render() {
     <div class="actions"><button class="btn" data-do="export">${icon('download', 17)}${t('Export', '导出报告')}</button>
     <button class="btn primary" data-do="choose">${icon('scan')}${live ? t('Scan folders', '选择目录') : t('Scan locally', '本地扫描')}</button></div></header>
     ${!demo ? `<button class="scanline" data-do="summary">${icon('folder', 16)}<span>${esc(data.roots[0])}</span> · ${data.roots.length} ${t('folders', '个目录')} · ${num(data.report.files)} ${t('files', '个文件')} · ${new Date(data.finished).toLocaleTimeString()} ${data.report.skipped ? `<b>${num(data.report.skipped)} ${t('skipped', '项跳过')}</b>` : ''}${icon('right', 15)}</button>` : ''}
+    ${!demo && data.report.partial ? `<button class="scanline" data-do="summary"><b>${num(data.report.partial)} · ${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</b>${icon('right', 15)}</button>` : ''}
     ${view === 'home' ? summary() : controls()}
     ${view === 'home' || view === 'photo' ? reversePanel() : ''}
     <section class="card" id="list"></section>
@@ -405,7 +406,9 @@ function scanSummary() {
   dialog(
     t('Scan details', '扫描详情'),
     `<p>${num(data.report.files)} ${t('files scanned', '个文件已扫描')} · ${linked} ${t('models with hard links', '个模型含硬链接')}</p>
-  ${data.roots.map(pathLine).join('')}<h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
+  ${data.roots.map(pathLine).join('')}
+  ${data.report.partial ? `<h4>${t('Partially read PNGs', '部分元数据无法读取的 PNG')} · ${data.report.partial}</h4>${(data.report.partialExamples || []).map(pathLine).join('')}` : ''}
+  <h4>${t('Skipped', '跳过')} · ${num(data.report.skipped)}</h4>
   <p>${t('Includes excluded directories, links, unreadable files and unsupported metadata. Up to 12 warnings appear below.', '包括排除的目录、链接、无法读取的文件和无法解析的元数据。下方最多显示 12 条警告。')}</p>
   ${data.report.warnings.map((x) => `<div class="path"><code>${esc(x)}</code></div>`).join('')}`,
   )
@@ -461,9 +464,10 @@ async function inspectSource(file) {
   inspection = null
   dialog(t('Reading metadata', '正在读取元数据'), '<progress></progress>')
   try {
-    const names = await inspect(file)
+    const status = {}
+    const names = await inspect(file, status)
     if (!modal.open || scanning) return
-    inspection = { filename: file.name, names }
+    inspection = { filename: file.name, names, partial: status.partial }
     showInspection()
   } catch {
     if (modal.open)
@@ -475,7 +479,7 @@ async function inspectSource(file) {
 }
 function showInspection() {
   paths = []
-  const { filename, names } = inspection
+  const { filename, names, partial } = inspection
   const lookup = new Map()
   if (!demo) {
     for (const model of models) {
@@ -516,7 +520,7 @@ function showInspection() {
       )
   dialog(
     t('Model names in this file', '文件中提到的模型'),
-    `<code>${esc(filename)}</code>${names.length ? `<h4>${num(names.length)} ${t('names found', '个名称')}${names.length > 250 ? t(' · showing the first 250', ' · 显示前 250 个') : ''}</h4>${results}<div class="hint">${note}</div>` : `<div class="hint">${t('No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.', '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。')}</div>`}`,
+    `<code>${esc(filename)}</code>${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}${names.length ? `<h4>${num(names.length)} ${t('names found', '个名称')}${names.length > 250 ? t(' · showing the first 250', ' · 显示前 250 个') : ''}</h4>${results}<div class="hint">${note}</div>` : `<div class="hint">${t('No recognizable model names. Try the original PNG before it was re-saved, or the workflow JSON.', '未识别到模型名。图片转存可能丢失元数据，可尝试原始 PNG 或工作流 JSON。')}</div>`}`,
     `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn primary" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}`,
   )
 }

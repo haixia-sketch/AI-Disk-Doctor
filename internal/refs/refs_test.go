@@ -121,3 +121,47 @@ func TestMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestBareNumbersAndQuotedNames(t *testing.T) {
+	source := `{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"base.safetensors","lora":"NaN-Infinity.sft","nonfinite":Infinity,"mix":[-Infinity,NaN],"escaped":"\"NaN\".pt"},"is_changed":[NaN],"NaN":"NaN"}}`
+	want := []string{`"NaN".pt`, "NaN-Infinity.sft", "base.safetensors"}
+	for _, p := range []string{
+		file(t, ".json", []byte(source)),
+		file(t, ".png", fixture(t, chunk("zTXt", "prompt\x00\x00"+deflate(source)), chunk("tEXt", "workflow\x00{}"))),
+	} {
+		names, partial, err := ReadWithStatus(p)
+		if err != nil || partial || !slices.Equal(names, want) {
+			t.Fatalf("%v partial=%v err=%v", names, partial, err)
+		}
+	}
+	if string(normalizeNumbers([]byte(`[NaN,"NaN",{"Infinity":-Infinity,"s":"\\\"NaN"},Infinity]`))) != `[null,"NaN",{"Infinity":null,"s":"\\\"NaN"},null]` {
+		t.Fatal("corrupted quoted data")
+	}
+	for _, token := range []string{"NaNx", "+Infinity", "fooNaN", "0NaN", "NaN1"} {
+		if _, err := Read(file(t, ".json", []byte("["+token+"]"))); err == nil {
+			t.Fatalf("accepted %s", token)
+		}
+	}
+}
+
+func TestPartialPNGRecovery(t *testing.T) {
+	good := chunk("tEXt", "workflow\x00"+api)
+	crc := chunk("tEXt", "prompt\x00"+ui)
+	crc[len(crc)-1] ^= 1
+	for _, bad := range [][]byte{crc, chunk("tEXt", "prompt\x00"+ui+" trailing"), chunk("zTXt", "prompt\x00\x00oops"), chunk("iTXt", "prompt\x00\x01"), chunk("tEXt", "prompt\x00\xff")} {
+		for _, data := range [][]byte{fixture(t, bad, good), fixture(t, good, bad)} {
+			names, partial, err := ReadWithStatus(file(t, ".png", data))
+			if err != nil || !partial || !slices.Equal(names, []string{"Pastel.safetensors"}) {
+				t.Fatalf("names=%v partial=%v err=%v", names, partial, err)
+			}
+		}
+	}
+	reverse := fixture(t, chunk("tEXt", "prompt\x00"+api), chunk("tEXt", "workflow\x00{"))
+	if names, partial, err := ReadWithStatus(file(t, ".png", reverse)); err != nil || !partial || len(names) != 1 {
+		t.Fatal("lost prompt")
+	}
+	over := chunk("zTXt", "prompt\x00\x00"+deflate(strings.Repeat(" ", maxMetadata)+ui))
+	if _, _, err := ReadWithStatus(file(t, ".png", fixture(t, good, over))); err != errLimit {
+		t.Fatal("bypassed limit")
+	}
+}

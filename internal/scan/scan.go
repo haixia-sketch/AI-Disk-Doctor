@@ -27,12 +27,14 @@ type Progress struct {
 }
 
 type Report struct {
-	Models   []Model   `json:"models"`
-	Files    int       `json:"files"`
-	Sources  int       `json:"sources"` // files containing model references
-	Skipped  int       `json:"skipped"`
-	Warnings []string  `json:"warnings"`
-	Missing  []Missing `json:"missing"`
+	Partial         int       `json:"partial"`
+	PartialExamples []string  `json:"partialExamples,omitempty"`
+	Models          []Model   `json:"models"`
+	Files           int       `json:"files"`
+	Sources         int       `json:"sources"` // files containing model references
+	Skipped         int       `json:"skipped"`
+	Warnings        []string  `json:"warnings"`
+	Missing         []Missing `json:"missing"`
 }
 
 type Missing struct {
@@ -333,10 +335,16 @@ func (s *scanner) references() {
 			s.report.Skipped++
 			continue
 		}
-		names, err := refs.Read(path)
+		names, partial, err := refs.ReadWithStatus(path)
 		if err != nil {
 			s.warn(path, err)
 			continue
+		}
+		if partial {
+			s.report.Partial++
+			if len(s.report.PartialExamples) < 5 {
+				s.report.PartialExamples = append(s.report.PartialExamples, path)
+			}
 		}
 		if len(names) == 0 {
 			continue

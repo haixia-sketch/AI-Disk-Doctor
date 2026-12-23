@@ -89,3 +89,41 @@ test('raw, inflated and cumulative limits', async () => {
   await assert.rejects(inspect(file('big.png', png(part, part))), /limits/)
   await assert.rejects(inspect(file('nested.json', '['.repeat(129) + ']'.repeat(129))), /limits/)
 })
+
+test('non-finite literals in arrays and objects leave quoted text and escaped quotes intact', async () => {
+  const graph = String.raw`{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"base.safetensors","lora":"NaN-Infinity.sft","nonfinite":Infinity,"mix":[-Infinity,NaN],"escaped":"\"NaN\".pt"},"is_changed":[NaN],"NaN":"NaN"}}`
+  for (const f of [
+    file('graph.json', graph),
+    file('test.png', png(chunk('zTXt', 'prompt\0\0', deflateSync(graph)), chunk('tEXt', 'workflow\0{}'))),
+  ]) {
+    const status = {}
+    assert.deepEqual(await inspect(f, status), ['"NaN".pt', 'NaN-Infinity.sft', 'base.safetensors'])
+    assert.equal(status.partial, false)
+  }
+  for (const token of ['NaNx', '+Infinity', 'fooNaN', '0NaN', 'NaN1'])
+    await assert.rejects(inspect(file('x.json', '[' + token + ']')))
+})
+
+test('one damaged chunk does not poison another, leak partial results, or hide partial status', async () => {
+  const good = chunk('tEXt', 'workflow\0', api)
+  const crc = chunk('tEXt', 'prompt\0', ui)
+  crc[crc.length - 1] ^= 1
+  for (const bad of [
+    crc,
+    chunk('tEXt', 'prompt\0', ui + ' extra'),
+    chunk('zTXt', 'prompt\0\0oops'),
+    chunk('iTXt', 'prompt\0\x01'),
+    chunk('tEXt', 'prompt\0', [255]),
+  ]) {
+    for (const input of [
+      png(bad, good),
+      png(good, bad),
+      png(chunk('tEXt', 'prompt\0', api), chunk('tEXt', 'workflow\0{')),
+    ]) {
+      const status = {}
+      assert.deepEqual(await inspect(file('image.png', input), status), ['Pastel.safetensors'])
+      assert.equal(status.partial, true)
+    }
+  }
+  await assert.rejects(inspect(file('none.png', png(crc, crc))))
+})

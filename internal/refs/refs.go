@@ -11,6 +11,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxMetadata = 8 << 20
@@ -31,27 +32,33 @@ func IsModel(name string) bool {
 // Read returns case-preserving basenames, deduplicated case-insensitively.
 // An ordinary PNG or unrelated JSON file yields no names and no error.
 func Read(filename string) ([]string, error) {
+	names, _, err := ReadWithStatus(filename)
+	return names, err
+}
+
+// ReadWithStatus distinguishes a partially recovered PNG from a failed file.
+func ReadWithStatus(filename string) ([]string, bool, error) {
 	ext := strings.ToLower(path.Ext(filename))
 	if ext != ".png" && ext != ".json" {
-		return nil, nil
+		return nil, false, nil
 	}
 	f, err := os.Open(filename)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, false, errors.New("not a regular file")
 	}
 	g := graph{remaining: maxMetadata, seen: make(map[string]string)}
 	if ext == ".png" {
 		err = g.png(f, info.Size())
 	} else if info.Size() > maxMetadata {
-		return nil, errLimit
+		return nil, false, errLimit
 	} else {
 		var data []byte
 		data, err = io.ReadAll(io.LimitReader(f, maxMetadata+1))
@@ -60,17 +67,18 @@ func Read(filename string) ([]string, error) {
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var names []string
 	for _, name := range g.seen {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names, nil
+	return names, g.partial, nil
 }
 
 type graph struct {
+	partial    bool
 	remaining  int
 	candidates int
 	seen       map[string]string
@@ -82,6 +90,10 @@ func (g *graph) parse(data []byte) error {
 		return errLimit
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if !utf8.Valid(data) {
+		return errors.New("invalid UTF-8 workflow metadata")
+	}
+	data = normalizeNumbers(data)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if _, err := g.visit(dec, 0, nil); err != nil {
@@ -91,6 +103,61 @@ func (g *graph) parse(data []byte) error {
 		return errors.New("unexpected data after workflow")
 	}
 	return nil
+}
+
+// Python serializers sometimes emit bare non-finite values. Never rewrite
+// inside JSON strings (including escaped quotes), keys or larger tokens.
+func normalizeNumbers(data []byte) []byte {
+	var out []byte
+	last := 0
+	quoted := false
+	for i := 0; i < len(data); i++ {
+		if quoted {
+			switch data[i] {
+			case '\\':
+				i++
+			case '"':
+				quoted = false
+			}
+			continue
+		}
+		if data[i] == '"' {
+			quoted = true
+			continue
+		}
+		var token string
+		switch data[i] {
+		case 'N':
+			token = "NaN"
+		case '-':
+			token = "-Infinity"
+		case 'I':
+			token = "Infinity"
+		default:
+			continue
+		}
+		end := i + len(token)
+		if end > len(data) || string(data[i:end]) != token {
+			continue
+		}
+		if i > 0 && !strings.ContainsRune("[:, \r\n\t", rune(data[i-1])) {
+			continue
+		}
+		if end < len(data) && !strings.ContainsRune(",]} \r\n\t", rune(data[end])) {
+			continue
+		}
+		if out == nil {
+			out = make([]byte, 0, len(data))
+		}
+		out = append(out, data[last:i]...)
+		out = append(out, "null"...)
+		last = end
+		i = end - 1
+	}
+	if last == 0 {
+		return data
+	}
+	return append(out, data[last:]...)
 }
 
 // Stream tokens to avoid materializing large maps or arrays. Node fields can
