@@ -25,12 +25,51 @@ func TestOllamaSharedTagsAndIndependentRoots(t *testing.T) {
 	put(t, dir, "models/manifests/registry.ollama.ai/library/bad/1", []byte("{"))
 	want := map[string][]string{a: {"acme/mini:2.0", "qwen3:8b", "qwen3:latest"}, b: {"acme/mini:2.0", "qwen3:8b", "qwen3:latest"}, c: {"local:abc"}}
 	got, err := Run(context.Background(), []string{dir}, nil)
-	if err != nil || len(got.Models) != 3 || len(got.Warnings) != 1 {
+	if err != nil || len(got.Models) != 2 || len(got.OllamaExtras) != 1 || got.OllamaExtras[0].Path != b || len(got.Warnings) != 1 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	for _, m := range got.Models {
+	for _, m := range append(got.Models, got.OllamaExtras...) {
 		if m.App != "ollama" || m.Digest != "" || !slices.Equal(m.Labels, want[m.Path]) {
 			t.Fatalf("%+v", m)
+		}
+	}
+}
+
+func TestOllamaLayerRoles(t *testing.T) {
+	for _, includeWeights := range []bool{false, true} {
+		dir := t.TempDir()
+		var layers []string
+		add := func(role string, i int) string {
+			d := strings.Repeat(fmt.Sprintf("%x", i), 64)
+			put(t, dir, "blobs/sha256-"+d, []byte(role))
+			return fmt.Sprintf(`{"mediaType":"application/vnd.ollama.image.%s","digest":"sha256:%s"}`, role, d)
+		}
+		for i, role := range []string{"model", "license", "template", "params"} {
+			layers = append(layers, add(role, i))
+		}
+		want := 1
+		if includeWeights {
+			layers = append(layers, add("adapter", 5), add("projector", 6))
+			want += 2
+		}
+		data := fmt.Sprintf(`{"layers":[%s],"config":%s}`, strings.Join(layers, ","), add("model", 4))
+		for _, tag := range []string{"8b", "latest"} {
+			put(t, dir, "manifests/registry.ollama.ai/library/qwen3/"+tag, []byte(data))
+		}
+		var progress Progress
+		r, err := Run(context.Background(), []string{dir}, func(p Progress) { progress = p })
+		if err != nil || len(r.Models) != want || len(r.OllamaExtras) != 4 || progress.Models != want {
+			t.Fatalf("%+v %v", r, err)
+		}
+		for _, m := range r.Models {
+			if len(m.Roles) != 1 || !slices.Contains([]string{"model", "adapter", "projector"}, m.Roles[0]) || len(m.Labels) != 2 {
+				t.Fatal(m)
+			}
+		}
+		for _, m := range r.OllamaExtras {
+			if len(m.Roles) != 1 || !slices.Contains([]string{"config", "params", "template", "license"}, m.Roles[0]) || m.Size <= 0 {
+				t.Fatal(m)
+			}
 		}
 	}
 }

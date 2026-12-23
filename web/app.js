@@ -276,6 +276,21 @@ function fileIcon(name) {
 }
 function displayName(model) {
   const label = (model.labels || []).join(' · ')
+  if (label && model.roles?.length && !model.roles.includes('model'))
+    return (
+      label +
+      ' · ' +
+      model.roles
+        .map(
+          (r) =>
+            ({
+              adapter: t('Adapter', '适配器'),
+              projector: t('Projector', '投影层'),
+              unknown: t('Unclassified layer', '未分类层'),
+            })[r] || r,
+        )
+        .join(' / ')
+    )
   if (label) return [label, ...(model.snapshotNames || [])].join(' · ')
   const name = base(model.path || model.name)
   if (model.app === 'ollama' && /^sha256-[0-9a-f]{64}$/i.test(name))
@@ -418,6 +433,7 @@ function scanSummary() {
     t('Scan details', '扫描详情'),
     `<p>${num(data.report.files)} ${t('files scanned', '个文件已扫描')} · ${linked} ${t('models with hard links', '个模型含硬链接')}</p>
   ${data.roots.map(pathLine).join('')}
+  ${extrasSummary()}
   ${data.report.cacheJson ? `<p>${t('Hugging Face JSON excluded', '未作为工作流读取的 Hugging Face JSON')} · ${num(data.report.cacheJson)}</p>` : ''}
   ${data.report.largeJson ? `<p>${t('Other JSON above 8 MiB', '其他大于 8 MiB 的 JSON')} · ${num(data.report.largeJson)}</p>` : ''}
   ${data.report.partial ? `<h4>${t('Partially read PNGs', '部分元数据无法读取的 PNG')} · ${data.report.partial}</h4>${(data.report.partialExamples || []).map(pathLine).join('')}` : ''}
@@ -425,6 +441,17 @@ function scanSummary() {
   <p>${t('Includes excluded directories, links, unreadable files and unsupported metadata. Up to 12 warnings appear below.', '包括排除的目录、链接、无法读取的文件和无法解析的元数据。下方最多显示 12 条警告。')}</p>
   ${data.report.warnings.map((x) => `<div class="path"><code>${esc(x)}</code></div>`).join('')}`,
   )
+}
+function extrasSummary() {
+  const items = data.report.ollamaExtras || []
+  if (!items.length) return ''
+  const total = items.reduce((s, m) => s + m.size, 0)
+  return `<details><summary>${t('Ollama supporting files', 'Ollama 附属文件')} · ${num(items.length)} · ${units(total)}</summary>
+ <p>${t('Excluded from model totals. First 100 shown, full list in the full JSON report.', '未计入模型总数与体积。此处最多显示 100 项，完整清单见完整 JSON 报告。')}</p>
+ ${items
+   .slice(0, 100)
+   .map((m) => `<h4>${esc(displayName(m))} · ${units(m.size)}</h4>${pathLine(m.path)}`)
+   .join('')}</details>`
 }
 function help() {
   dialog(

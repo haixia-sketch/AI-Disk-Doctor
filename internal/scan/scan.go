@@ -27,6 +27,7 @@ type Progress struct {
 }
 
 type Report struct {
+	OllamaExtras    []Model   `json:"ollamaExtras,omitempty"`
 	CacheJSON       int       `json:"cacheJson"`
 	LargeJSON       int       `json:"largeJson"`
 	Partial         int       `json:"partial"`
@@ -48,6 +49,7 @@ type Missing struct {
 // Model represents one physical file. Links includes hard links outside the
 // selected directories. Digest is present only for verified duplicate groups.
 type Model struct {
+	Roles         []string `json:"roles,omitempty"`
 	Labels        []string `json:"labels,omitempty"`
 	SnapshotNames []string `json:"snapshotNames,omitempty"`
 	Path          string   `json:"path"`

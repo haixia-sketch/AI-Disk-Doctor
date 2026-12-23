@@ -15,6 +15,7 @@ import (
 // Keys are literal paths inside the scanned trees. A manifest or symlink is
 // only a naming hint: its contents are never opened as a new file path.
 type cacheIndex struct {
+	roles   map[string]map[string]bool
 	labels  map[string]map[string]bool
 	count   int
 	limited bool
@@ -140,7 +141,8 @@ func (s *scanner) manifest(path, root, tag string) {
 		return
 	}
 	type descriptor struct {
-		Digest string `json:"digest"`
+		MediaType string `json:"mediaType"`
+		Digest    string `json:"digest"`
 	}
 	var manifest struct {
 		Layers []descriptor `json:"layers"`
@@ -150,11 +152,35 @@ func (s *scanner) manifest(path, root, tag string) {
 		s.warn(path, errors.New("invalid Ollama manifest"))
 		return
 	}
-	for _, layer := range append(manifest.Layers, manifest.Config) {
+	for i, layer := range append(manifest.Layers, manifest.Config) {
 		d, ok := strings.CutPrefix(strings.ToLower(layer.Digest), "sha256:")
-		if ok && validHash(d, 64) {
-			s.indexLabel(filepath.Join(root, "blobs", "sha256-"+d), tag)
+		if !ok || !validHash(d, 64) {
+			continue
 		}
+		key := filepath.Join(root, "blobs", "sha256-"+d)
+		s.indexLabel(key, tag)
+		if !s.cache.labels[key][tag] {
+			continue
+		}
+		role, known := strings.CutPrefix(layer.MediaType, "application/vnd.ollama.image.")
+		if i == len(manifest.Layers) {
+			role = "config"
+		} else if !known {
+			role = "unknown"
+		} else {
+			switch role {
+			case "model", "adapter", "projector", "license", "template", "params", "system", "messages", "prompt":
+			default:
+				role = "unknown"
+			}
+		}
+		if s.cache.roles == nil {
+			s.cache.roles = make(map[string]map[string]bool)
+		}
+		if s.cache.roles[key] == nil {
+			s.cache.roles[key] = make(map[string]bool)
+		}
+		s.cache.roles[key][role] = true
 	}
 }
 
@@ -200,24 +226,41 @@ func (s *scanner) snapshotLink(path string) {
 }
 
 func (s *scanner) nameModels() {
+	kept := 0
 	for i := range s.report.Models {
 		if s.ctx.Err() != nil {
 			return
 		}
 		m := &s.report.Models[i]
 		labels, names := map[string]bool{}, map[string]bool{}
+		roles := map[string]bool{}
+		// Keep any file with an ambiguous or non-Ollama alias. Only
+		// positively identified auxiliary blobs leave the model inventory.
+		auxiliary := true
 		visit := func(path string) {
 			dir := filepath.Dir(path)
 			if !strings.EqualFold(filepath.Base(dir), "blobs") {
+				auxiliary = false
 				return
 			}
 			key := filepath.Join(dir, strings.ToLower(filepath.Base(path)))
 			if repo := hfRepoName(filepath.Dir(dir)); repo != "" {
+				auxiliary = false
 				labels[repo] = true
 				for name := range s.cache.labels[path] {
 					names[name] = true
 				}
 			} else {
+				if len(s.cache.roles[key]) == 0 {
+					auxiliary = false
+				}
+				for role := range s.cache.roles[key] {
+					roles[role] = true
+					switch role {
+					case "model", "adapter", "projector", "unknown":
+						auxiliary = false
+					}
+				}
 				for tag := range s.cache.labels[key] {
 					labels[tag] = true
 				}
@@ -235,5 +278,21 @@ func (s *scanner) nameModels() {
 		}
 		sort.Strings(m.Labels)
 		sort.Strings(m.SnapshotNames)
+		for role := range roles {
+			m.Roles = append(m.Roles, role)
+		}
+		sort.Strings(m.Roles)
+		if auxiliary {
+			s.report.OllamaExtras = append(s.report.OllamaExtras, *m)
+			s.p.Models--
+			s.p.Bytes -= m.Size
+			continue
+		}
+		s.report.Models[kept] = *m
+		s.snapshots[kept] = s.snapshots[i]
+		kept++
 	}
+	s.report.Models = s.report.Models[:kept]
+	s.snapshots = s.snapshots[:kept]
+	sort.Slice(s.report.OllamaExtras, func(i, j int) bool { return s.report.OllamaExtras[i].Path < s.report.OllamaExtras[j].Path })
 }
