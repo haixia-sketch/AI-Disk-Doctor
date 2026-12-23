@@ -67,6 +67,24 @@ func TestCacheJSONDoesNotUseWarnings(t *testing.T) {
 	}
 }
 
+func TestMixedHFWorkspaceKeepsWorkflows(t *testing.T) {
+	dir := t.TempDir()
+	for _, env := range []string{"HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE"} {
+		t.Setenv(env, dir)
+	}
+	put(t, dir, "ComfyUI/models/checkpoints/base.safetensors", []byte("base"))
+	for _, p := range []string{"ComfyUI/workflow.json", "huggingface/personal/workflow.json", ".huggingface/workflow.json", "hub/ComfyUI/config.json", "datasets/my-art/workflow.json", "models--notes/personal.json"} {
+		put(t, dir, p, []byte(`{"nodes":[{"type":"Loader","widgets_values":["base.safetensors"]}]}`))
+	}
+	for _, p := range []string{"hub/models--org--repo/snapshots/a/config.json", "datasets/datasets--a--b/snapshots/2/config.json", "hub/tokenizer.json", "tokenizer_config.json"} {
+		put(t, dir, p, []byte("{"))
+	}
+	got, err := Run(context.Background(), []string{dir}, nil)
+	if err != nil || len(got.Models) != 1 || got.Models[0].Refs != 6 || got.Sources != 6 || got.CacheJSON != 4 || len(got.Warnings) != 0 {
+		t.Fatalf("mixed workspace: %+v %v", got, err)
+	}
+}
+
 func TestLargeTokenizerAlone(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "huggingface/tokenizer.json", make([]byte, 9<<20))

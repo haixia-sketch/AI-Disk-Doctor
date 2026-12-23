@@ -24,22 +24,46 @@ type cacheIndex struct {
 // Match by directory components, never by a common filename alone.
 func hfCacheRoots() []string {
 	var roots []string
-	for _, name := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "HF_HOME"} {
+	for _, name := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "HF_DATASETS_CACHE", "HF_HOME"} {
 		if v := os.Getenv(name); filepath.IsAbs(v) && filepath.Dir(v) != filepath.Clean(v) {
-			roots = append(roots, filepath.Clean(v))
+			if name == "HF_HOME" {
+				for _, sub := range []string{"hub", "datasets", "transformers"} {
+					roots = append(roots, filepath.Join(v, sub))
+				}
+			} else {
+				roots = append(roots, filepath.Clean(v))
+			}
 		}
 	}
 	return roots
 }
 
 func (s *scanner) cacheJSON(path string) bool {
-	for _, dir := range strings.Split(filepath.ToSlash(filepath.Dir(path)), "/") {
-		d := strings.ToLower(dir)
-		if d == "huggingface" || d == ".huggingface" || strings.HasPrefix(d, "models--") || strings.HasPrefix(d, "datasets--") || strings.HasPrefix(d, "spaces--") {
+	dir := filepath.Dir(path)
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(dir)), "/")
+	for i, d := range parts {
+		if i+1 < len(parts) && (strings.HasPrefix(d, "models--") || strings.HasPrefix(d, "datasets--") || strings.HasPrefix(d, "spaces--")) &&
+			(parts[i+1] == "snapshots" || parts[i+1] == "blobs" || parts[i+1] == ".no_exist") {
 			return true
 		}
 	}
-	return covered(path, s.hfRoots)
+	// A cache root can double as a user's entire AI workspace. Outside
+	// a recognizable repo layout, exclude only known metadata filenames
+	// directly in a cache root, never a whole subtree.
+	switch strings.ToLower(filepath.Base(path)) {
+	case "tokenizer.json", "tokenizer_config.json", "vocab.json", "special_tokens_map.json", "generation_config.json", "model.safetensors.index.json", "pytorch_model.bin.index.json":
+		last := parts[len(parts)-1]
+		if last == "huggingface" || last == ".huggingface" ||
+			(len(parts) > 1 && (last == "hub" || last == "datasets" || last == "transformers") && strings.TrimPrefix(parts[len(parts)-2], ".") == "huggingface") {
+			return true
+		}
+		for _, root := range s.hfRoots {
+			if rel, err := filepath.Rel(root, dir); err == nil && rel == "." {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *scanner) indexLabel(path, label string) {
