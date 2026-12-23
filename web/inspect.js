@@ -74,10 +74,10 @@ async function inspect(file, status = {}) {
     return last ? result + text.slice(last) : text
   }
 
-  async function parse(data, compressed = false) {
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    let text = ''
+  async function parse(data, compressed = false, latinFallback = false) {
     if (compressed) {
+      const blocks = []
+      const before = remaining
       // Small input blocks also bound how much one inflate step can produce.
       let at = 0
       const source = new ReadableStream({
@@ -94,16 +94,28 @@ async function inspect(file, status = {}) {
           if (done) break
           remaining -= value.length
           within(remaining >= 0)
-          text += decoder.decode(value, { stream: true })
+          blocks.push(value)
         }
-        text += decoder.decode()
+        data = new Uint8Array(before - remaining)
+        let cursor = 0
+        for (const block of blocks) {
+          data.set(block, cursor)
+          cursor += block.length
+        }
       } finally {
         await reader.cancel()
       }
     } else {
       remaining -= data.length
       within(remaining >= 0)
-      text = decoder.decode(data)
+    }
+    let text = ''
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+    } catch (error) {
+      if (!latinFallback) throw error
+      // TextDecoder('latin1') aliases Windows-1252 in browsers.
+      for (let i = 0; i < data.length; i += 4096) text += String.fromCharCode(...data.subarray(i, i + 4096))
     }
     pending = new Map()
     visit(JSON.parse(normalizeNumbers(text)))
@@ -171,7 +183,7 @@ async function inspect(file, status = {}) {
             data = data.subarray(end + 1)
           }
         }
-        await parse(data, compressed)
+        await parse(data, compressed, kind !== 'iTXt')
         valid = true
       } catch (error) {
         if (error instanceof LimitError) throw error

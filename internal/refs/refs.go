@@ -88,13 +88,26 @@ type graph struct {
 }
 
 func (g *graph) parse(data []byte) error {
+	return g.parseEncoded(data, false)
+}
+
+func (g *graph) parseEncoded(data []byte, latinFallback bool) error {
 	g.remaining -= len(data)
 	if g.remaining < 0 {
 		return errLimit
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if !utf8.Valid(data) {
-		return errors.New("invalid UTF-8 workflow metadata")
+		if !latinFallback {
+			return errors.New("invalid UTF-8 workflow metadata")
+		}
+		// tEXt and zTXt are Latin-1 in PNG, but many producers emit UTF-8.
+		// Charge the original inflated bytes against the per-file budget.
+		utf := make([]byte, 0, len(data))
+		for _, b := range data {
+			utf = utf8.AppendRune(utf, rune(b))
+		}
+		data = utf
 	}
 	data = normalizeNumbers(data)
 	dec := json.NewDecoder(bytes.NewReader(data))

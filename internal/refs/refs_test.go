@@ -100,6 +100,21 @@ func TestPNG(t *testing.T) {
 	}
 }
 
+func TestLatin1FallbackOnlyInLegacyChunks(t *testing.T) {
+	raw := strings.ReplaceAll(api, "Pastel", "mod\xe8le")
+	for _, part := range [][]byte{chunk("tEXt", "prompt\x00"+raw), chunk("zTXt", "prompt\x00\x00"+deflate(raw))} {
+		got, err := Read(file(t, ".png", fixture(t, part)))
+		if err != nil || !slices.Equal(got, []string{"modèle.safetensors"}) {
+			t.Fatal(got, err)
+		}
+	}
+	for _, p := range []string{file(t, ".json", []byte(raw)), file(t, ".png", fixture(t, chunk("iTXt", "prompt\x00\x00\x00\x00\x00"+raw)))} {
+		if _, err := Read(p); err == nil {
+			t.Fatal("accepted invalid UTF-8", p)
+		}
+	}
+}
+
 func TestMalformed(t *testing.T) {
 	badCRC := chunk("tEXt", "workflow\x00"+ui)
 	badCRC[len(badCRC)-1] ^= 1

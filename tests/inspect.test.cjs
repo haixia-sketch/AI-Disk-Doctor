@@ -67,6 +67,15 @@ test('all text chunk encodings, case folding and no pixel reads', async () => {
   }
 })
 
+test('Latin-1 fallback for tEXt and zTXt only', async () => {
+  const data = Buffer.from(api.replace('Pastel', 'modèle'), 'latin1')
+  for (const part of [chunk('tEXt', 'prompt\0', data), chunk('zTXt', 'prompt\0\0', deflateSync(data))]) {
+    assert.deepEqual(await inspect(file('sample.png', png(part))), ['modèle.safetensors'])
+  }
+  await assert.rejects(inspect(file('sample.png', png(chunk('iTXt', 'prompt\0\0\0\0\0', data)))))
+  await assert.rejects(inspect(file('sample.json', data)))
+})
+
 test('unsupported files and corrupt metadata are rejected', async () => {
   const corrupt = chunk('tEXt', 'workflow\0', ui)
   corrupt[corrupt.length - 1] ^= 1

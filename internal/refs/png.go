@@ -125,5 +125,5 @@ func (g *graph) text(kind string, data []byte) error {
 			return err
 		}
 	}
-	return g.parse(data)
+	return g.parseEncoded(data, kind != "iTXt")
 }
