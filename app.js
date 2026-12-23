@@ -123,7 +123,13 @@ function prepare() {
       const first = ms[0],
         size = first.size * (ms.length - 1)
       extra += size
-      return { ...first, ms, size, refs: ms.reduce((max, m) => Math.max(max, m.refs), 0) }
+      return {
+        ...first,
+        ms,
+        size,
+        disabledRefs: ms.some((m) => m.disabledRefs),
+        refs: ms.reduce((max, m) => Math.max(max, m.refs), 0),
+      }
     })
     .sort((a, b) => b.size - a.size)
   groups.forEach((g, i) => {
@@ -131,7 +137,7 @@ function prepare() {
     g.ms.forEach((m) => (m.group = i))
   })
   byApp = Array.from(sizes.entries()).sort((a, b) => b[1] - a[1])
-  used = models.filter((m) => m.refs)
+  used = models.filter((m) => m.refs || m.disabledRefs)
 }
 let timer
 function toast(message) {
@@ -171,7 +177,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.2.0${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.2.1${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -215,8 +221,8 @@ function render() {
   </div></header>
     ${!demo ? `<button class="scanline" data-do="summary">${icon('folder', 16)}<span>${esc(data.roots[0])}</span> · ${data.roots.length} ${t('folders', '个目录')} · ${num(data.report.files)} ${t('files', '个文件')} · ${new Date(data.finished).toLocaleTimeString()} ${data.report.skipped ? `<b>${num(data.report.skipped)} ${t('skipped', '项跳过')}</b>` : ''}${icon('right', 15)}</button>` : ''}
     ${!demo && data.report.partial ? `<button class="scanline" data-do="summary"><b>${num(data.report.partial)} · ${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</b>${icon('right', 15)}</button>` : ''}
-    ${view === 'home' ? summary() : controls()}
     ${view === 'home' || view === 'photo' ? reversePanel() : ''}
+    ${view === 'home' ? summary() : controls()}
     ${view==='home'?'<a href="workflow.json" download class="sample">'+t('Download a sample workflow to try','下载示例工作流试用')+'</a>':''}<section class="card" id="list"></section>
     <footer>${icon('info', 15)}<span>${view === 'photo' ? t('Names alone cannot identify versions. Models can still be in use with zero matches.', '同名文件可能属于不同版本。未发现引用的模型也可能仍在使用。') : t('Logical file sizes, counting hard links once. Duplicate bytes are not guaranteed free space.', '按逻辑大小统计，硬链接只计一次。重复副本体积不等于实际可释放空间。')}</span></footer>
     </div></main>`
@@ -322,9 +328,9 @@ function drawList() {
         case 'missing':
           return true
         case 'refs':
-          return !!m.refs
+          return !!(m.refs || m.disabledRefs)
         case 'unknown':
-          return !m.refs
+          return !m.refs && !m.disabledRefs
         case 'links':
           return m.links > 1
         default:
@@ -373,7 +379,7 @@ function drawList() {
         missing
           ? `<span>${num(m.count)}</span>`
           : `<span>${dup ? m.ms.length : appName(m.app)}</span>
-      <span>${m.refs ? `<em class="badge yes">${dup ? t('Referenced', '有引用') : num(m.refs) + ' ' + t('files', '份文件')}</em>` : `<em class="badge">${t('No match', '未发现引用')}</em>`}</span>
+      <span>${m.refs ? `<em class="badge yes">${dup ? t('Referenced', '有引用') : num(m.refs) + ' ' + t('files', '份文件')}</em>` : m.disabledRefs ? `<em class="badge">${t('Disabled only', '仅停用引用')}</em>` : `<em class="badge">${t('No match', '未发现引用')}</em>`}</span>
       <b>${units(m.size)}</b>`
       }
       ${icon('right', 16)}</button>`
@@ -412,7 +418,8 @@ function detail(m) {
     ${m.snapshotNames?.length ? `<h4>${t('Snapshot filenames', '快照文件名')}</h4><code>${m.snapshotNames.map(esc).join(' · ')}</code>` : ''}
     ${pathLine(m.path)}
     ${m.links > 1 ? `<h4>${t('Hard links including this path', '硬链接数（含此路径）')} · ${m.links}</h4>${m.aliases.map(pathLine).join('')}<p>${t('Other paths can be outside this scan. All share one file.', '其他路径可能位于扫描范围外。这些路径共享一份文件。')}</p>` : ''}
-    ${m.refs ? refList(m) : `<p>${t('No matching filename. This file may still be needed.', '未发现同名引用，该文件仍可能在使用中。')}</p>`}</div>`
+    ${m.refs ? refList(m) : m.disabledRefs ? '' : `<p>${t('No matching filename. This file may still be needed.', '未发现同名引用，该文件仍可能在使用中。')}</p>`}
+    ${m.disabledRefs ? `<h4>${m.refs ? t('Additional disabled references', '另有停用引用') : t('Only in disabled nodes', '仅在停用节点中出现')} · ${num(m.disabledRefs)}</h4>${(m.disabledExamples || []).map(pathLine).join('')}<p>${t('Re-enabling these nodes may require this model.', '重新启用这些节点时可能需要此模型。')}</p>` : ''}</div>`
 }
 function details(m, dup) {
   paths = []
@@ -483,7 +490,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.2.0', summary }
+  const report = { demo, version: '0.2.1', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
@@ -524,9 +531,11 @@ async function inspectSource(file, sample = false) {
 }
 function showInspection() {
   paths = []
-  const { filename, names, partial, required, disabled, sample } = inspection
+  const { filename, names, partial, required, disabled, declared, sample } = inspection
   const compare = !demo || sample
   const items = inspect.match(required, compare ? models : null)
+  const order = { missing: 0, elsewhere: 1, ready: 2 }
+  if (compare) items.sort((a, b) => order[a.state] - order[b.state])
   const labels = {
     ready: t('In place', '已就位'),
     elsewhere: t('Elsewhere', '在别处'),
@@ -543,12 +552,12 @@ function showInspection() {
     : ''
   const results = items
     .slice(0, 250)
-    .map(({ name, state, hits, directory, url, count }) => {
+    .map(({ name, state, hits, directory, url, count, checkDirectory }) => {
       const dir = directory ? `<code>models/${esc(directory)}/</code>` : ''
       const link = url
         ? `<a class="sourceLink" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="${esc(url)}" title="${esc(url)}">${esc(new URL(url).hostname)} ↗</a>`
         : ''
-      return `<div class="sourceRow"><div class="resultName"><b>${esc(name)}</b>${compare ? `<span class="state ${state}">${labels[state]}</span>` : ''}</div>
+      return `<div class="sourceRow"><div class="resultName"><b>${esc(name)}</b>${compare ? `<span class="state ${state}">${checkDirectory ? t('In ComfyUI · verify folder', '已在 ComfyUI 中，目录待确认') : labels[state]}</span>` : ''}</div>
     ${dir || link ? `<div class="target">${dir}${link}</div>` : ''}
     ${hits.map((h) => `<button class="match" data-hit="${h.id}"><span>${esc(h.path)}</span>${icon('right', 14)}</button>`).join('')}
     ${count > 12 ? `<small>${t('Showing 12 of', '显示前 12 项，共')} ${count}</small>` : ''}
@@ -575,6 +584,12 @@ function showInspection() {
         .map((x) => `<code>${esc(x.name)}</code>`)
         .join('')}</details>`
     : ''
+  const unconfirmed = declared.length
+    ? `<details class="inactive declared"><summary>${t('Declared in workflow · use unconfirmed', '工作流声明，未确认使用')} · ${declared.length}</summary>${declared
+        .slice(0, 250)
+        .map((x) => `<code>${esc(x.name)}</code>`)
+        .join('')}</details>`
+    : ''
   const disclaimer = items.some((x) => x.url)
     ? `<p>${t('Links supplied by the workflow may start a download. Check the address before opening.', '链接由工作流提供，点击可能触发下载。打开前请核实地址。')}</p>`
     : ''
@@ -582,7 +597,7 @@ function showInspection() {
     compare ? t('Model check', '模型检查') : t('Model names in this file', '文件中提到的模型'),
     `<div class="sourceTitle">${sample ? t('Example only · ', '仅为示例 · ') : ''}${esc(filename)} · ${num(names.length)} ${t('required', '个所需模型')}${names.length > 250 ? t(' · first 250 shown', ' · 显示前 250 个') : ''}</div>
     ${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}
-    ${names.length || disabled.length ? `${summary}${results}${inactive}${disclaimer}<div class="hint">${note}</div>` : `<div class="hint">${fallback}</div>`}`,
+    ${names.length || disabled.length || declared.length ? `${summary}${results}${inactive}${unconfirmed}${disclaimer}<div class="hint">${note}</div>` : `<div class="hint">${fallback}</div>`}`,
     `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn ${!compare && !live ? 'primary' : ''}" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}
     ${inspection.missing.length ? `<button class="btn primary" data-do="copyMissing">${t('Copy missing', '复制缺失清单')}</button>` : !compare && live && names.length ? `<button class="btn primary" data-do="compare">${t('Scan & match', '扫描并匹配')}</button>` : ''}`,
   )

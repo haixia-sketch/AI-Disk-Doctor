@@ -9,6 +9,7 @@ async function inspect(file, status = {}) {
   status.partial = false
   status.required = []
   status.disabled = []
+  status.declared = []
   class LimitError extends Error {}
   const model = /\.(safetensors|gguf|ggml|ckpt|pt|pth|bin|onnx|tflite|pb|sft|pkl|pt2|mlmodel)$/i
   const ignored = new Set(['text', 'positive', 'negative', 'caption', 'description'])
@@ -28,6 +29,13 @@ async function inspect(file, status = {}) {
       CheckpointLoader: 'checkpoints',
       LoraLoader: 'loras',
       LoraLoaderModelOnly: 'loras',
+      'Power Lora Loader (rgthree)': 'loras',
+      UnetLoaderGGUF: 'diffusion_models',
+      UnetLoaderGGUFAdvanced: 'diffusion_models',
+      CLIPLoaderGGUF: 'text_encoders',
+      DualCLIPLoaderGGUF: 'text_encoders',
+      TripleCLIPLoaderGGUF: 'text_encoders',
+      QuadrupleCLIPLoaderGGUF: 'text_encoders',
       VAELoader: 'vae',
       ControlNetLoader: 'controlnet',
       UNETLoader: 'diffusion_models',
@@ -114,9 +122,11 @@ async function inspect(file, status = {}) {
         visit(value[key], depth + 1, include, off, dir)
       }
       if (scoped) {
+        const selected = pending.size > 0
         for (const m of declarations) {
           if (!m || typeof m.name !== 'string') continue
           const key = m.name.split(/[\\/]/).pop().toLowerCase()
+          if (selected && !pending.has(key)) continue
           hint(
             m.name,
             off || !!pending.get(key)?.off || m.on === false || m.enabled === false || m.disabled === true,
@@ -124,6 +134,7 @@ async function inspect(file, status = {}) {
             m.url,
             true,
           )
+          if (!selected && pending.has(key)) pending.get(key).declared = true
         }
         const children = pending
         pending = outer
@@ -133,6 +144,11 @@ async function inspect(file, status = {}) {
   }
   function merge(map, key, item) {
     const prev = map.get(key)
+    if (prev && item.declared && !prev.declared) return
+    if (prev?.declared && !item.declared) {
+      map.set(key, item)
+      return
+    }
     if (!prev || (prev.off && !item.off)) map.set(key, item)
     else if (prev.off === item.off) {
       prev.url ||= item.url
@@ -296,7 +312,9 @@ async function inspect(file, status = {}) {
     await parse(await read(0, file.size))
   }
   for (const item of [...names.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-    ;(item.off ? status.disabled : status.required).push(item)
+    if (item.declared) status.declared.push(item)
+    else if (item.off) status.disabled.push(item)
+    else status.required.push(item)
   }
   return status.required.map((m) => m.name)
 }
@@ -304,6 +322,13 @@ async function inspect(file, status = {}) {
 // A same-name file on another drive is a lead only. Never open, copy or
 // download anything. Snapshot names map back to the actual observed blob.
 inspect.match = function (required, inventory) {
+  // Names from ComfyUI folder_paths.py, also accepting the legacy labels.
+  const aliases = new Map([
+    ['unet', 'diffusion_models'],
+    ['clip', 'text_encoders'],
+    ['t2i_adapter', 'controlnet'],
+  ])
+  const canonical = (name) => aliases.get(name) || name
   const byName = new Map(
     required.map((m) => [
       m.name.toLowerCase(),
@@ -319,17 +344,18 @@ inspect.match = function (required, inventory) {
       if (!result || seen.has(ref)) return
       seen.add(ref)
       const parts = path.replace(/\\/g, '/').toLowerCase().split('/')
-      const dir = result.directory.toLowerCase()
+      const dir = (result.directory || '').toLowerCase()
       const ready =
         !snapshot &&
-        !!dir &&
         parts.some(
           (s, i) =>
             /^comfyui(?:$|[-_])/.test(s) &&
             parts[i + 1] === 'models' &&
-            parts[i + 2] === dir &&
+            !!parts[i + 2] &&
+            (!dir || canonical(parts[i + 2]) === canonical(dir)) &&
             i + 3 < parts.length,
         )
+      if (ready && !dir) result.checkDirectory = true
       if (ready || result.state !== 'ready') result.state = ready ? 'ready' : 'elsewhere'
       result.count++
       if (ready) result.hits.unshift({ id: model.id, path, ready })

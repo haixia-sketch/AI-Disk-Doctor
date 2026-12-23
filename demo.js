@@ -5,7 +5,11 @@ function sampleWorkflow() {
       { type: 'DualCLIPLoader', widgets_values: ['t5xxl_fp16.safetensors', 'clip_l.safetensors'] },
       { type: 'LoraLoader', widgets_values: ['studio-light.safetensors'], mode: 4 },
       { type: 'UNETLoader', widgets_values: ['dev-fp16.safetensors'] },
-      { type: 'LoraLoader', properties: { models: [{ name: 'ink-lines.safetensors', directory: 'loras' }] } },
+      {
+        type: 'LoraLoader',
+        widgets_values: ['ink-lines.safetensors'],
+        properties: { models: [{ name: 'ink-lines.safetensors', directory: 'loras' }] },
+      },
     ],
   })
 }
