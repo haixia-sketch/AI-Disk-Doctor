@@ -158,7 +158,8 @@ async function inspect(file, status) {
     }
     return targets
   }
-  const useProxySource = Symbol('saved proxy source')
+  // Different from an override whose value is explicitly blank or unresolved.
+  const useInnerValue = Symbol('unconnected boundary with no saved value')
   function bind(node, def, incoming) {
     const values = node.widgets_values
     const inputs = list(node.inputs)
@@ -166,16 +167,16 @@ async function inspect(file, status) {
     const ports = list(def?.inputs)
     const targets = def ? routes(def) : new Map()
     // Older instances store [node ID, widget name] pairs in display order.
-    // An empty host value list in that format delegates to those exact widgets.
+    // A source ID of -1 names an input on the host, not a child node.
+    const entries = def ? list(node.properties?.proxyWidgets) : []
     const proxies = new Map()
-    if (def)
-      list(node.properties?.proxyWidgets).forEach((entry, idx) => {
-        spend()
-        if (!Array.isArray(entry) || !identifier(entry[0]) || typeof entry[1] !== 'string') return
-        const key = identifier(entry[0])
-        if (!proxies.has(key)) proxies.set(key, new Map())
-        proxies.get(key).set(entry[1], idx)
-      })
+    entries.forEach((entry, idx) => {
+      spend()
+      if (!Array.isArray(entry) || !identifier(entry[0]) || typeof entry[1] !== 'string' || !entry[1]) return
+      const key = identifier(entry[0])
+      if (!proxies.has(key)) proxies.set(key, new Map())
+      proxies.get(key).set(entry[1], idx)
+    })
     const byName = new Map(inputs.filter((i) => i?.name).map((i) => [i.name, i]))
     const portNames = new Set(ports.map((i) => i?.name).filter(Boolean))
     const outgoing = new Map()
@@ -195,29 +196,32 @@ async function inspect(file, status) {
         continue
       // Plain sockets (MODEL, CLIP, CONDITIONING, ...) do not take positions
       // in widgets_values. Linked widgets still occupy a serialized slot.
-      let proxyIndex
-      if (proxies.size)
+      let proxyIndex = proxies.get('-1')?.get(port?.name || input?.name)
+      if (proxyIndex == null && proxies.size)
         for (const [target, slot] of to) {
           const socket = target.inputs?.[slot]
-          proxyIndex = proxies.get(identifier(target.id))?.get(socket?.widget?.name ?? socket?.name)
+          proxyIndex = proxies.get(identifier(target.id))?.get(socket?.widget?.name || socket?.name)
           if (proxyIndex != null) break
         }
+      // An unlisted port must not consume another proxy's saved value.
+      const position = proxyIndex ?? (proxies.size && index < entries.length ? undefined : index)
       const key = Array.isArray(values)
-        ? String(proxyIndex ?? index)
+        ? position?.toString()
         : [input?.widget?.name, input?.name, port?.name].find(
-            (k) => typeof k === 'string' && values && Object.hasOwn(values, k),
+            (k) => typeof k === 'string' && k && values && Object.hasOwn(values, k),
           )
       index++
       if (key != null) used.add(key)
       const source = incoming?.get(i)
-      const linked = (incoming?.has(i) || input?.link != null) && source !== useProxySource
+      const linked = (incoming?.has(i) || input?.link != null) && source !== useInnerValue
       const v = linked ? source : key != null ? values?.[key] : undefined
       overridden ||= linked || to.length > 0
       if (!to.length) selected.push(v)
       for (const [target, slot] of to) {
         if (!outgoing.has(target)) outgoing.set(target, new Map())
-        const useSaved = proxyIndex != null && !linked && v === undefined
-        outgoing.get(target).set(slot, useSaved ? useProxySource : v)
+        // Only delegate along a known boundary route. An external link with
+        // no resolved value must still suppress the saved loader default.
+        outgoing.get(target).set(slot, !linked && v === undefined ? useInnerValue : v)
       }
     }
     if (values && typeof values === 'object') {
