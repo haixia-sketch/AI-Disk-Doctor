@@ -32,11 +32,12 @@ func IsModel(name string) bool {
 	return false
 }
 
-// Read returns case-preserving basenames, deduplicated case-insensitively.
+// Read is the legacy filename-only reader. It includes hints from both PNG
+// chunks. Use Inspect or ReadWithStatus to determine required models.
 // An ordinary PNG or unrelated JSON file yields no names and no error.
 func Read(filename string) ([]string, error) {
-	names, _, err := ReadWithStatus(filename)
-	return names, err
+	r, err := inspect(filename, true)
+	return r.Active, err
 }
 
 // ReadWithStatus distinguishes a partially recovered PNG from a failed file.
@@ -49,10 +50,16 @@ func ReadWithStatus(filename string) ([]string, bool, error) {
 // Within one source an active selection takes precedence over a disabled one.
 type Result struct {
 	Active, Disabled, Declared []string
-	Partial                    bool
+	// Directories holds display hints for active basenames, never paths to open.
+	Directories map[string]string
+	Partial     bool
 }
 
 func Inspect(filename string) (Result, error) {
+	return inspect(filename, false)
+}
+
+func inspect(filename string, namesOnly bool) (Result, error) {
 	ext := strings.ToLower(path.Ext(filename))
 	if ext != ".png" && ext != ".json" {
 		return Result{}, nil
@@ -69,7 +76,7 @@ func Inspect(filename string) (Result, error) {
 	if !info.Mode().IsRegular() {
 		return Result{}, errors.New("not a regular file")
 	}
-	g := graph{remaining: maxMetadata}
+	g := graph{remaining: maxMetadata, namesOnly: namesOnly}
 	if ext == ".png" {
 		err = g.png(f, info.Size())
 	} else if info.Size() > maxMetadata {
@@ -90,6 +97,9 @@ func Inspect(filename string) (Result, error) {
 		old, ok := seen[k]
 		if !ok || old.declared && !c.declared || !old.declared && old.off && !c.off && !c.declared {
 			seen[k] = c
+		} else if old.off == c.off && old.declared == c.declared && old.dir == "" && c.dir != "" {
+			old.dir = c.dir
+			seen[k] = old
 		}
 	}
 	out := Result{Partial: g.partial}
@@ -101,6 +111,12 @@ func Inspect(filename string) (Result, error) {
 			out.Disabled = append(out.Disabled, c.name)
 		default:
 			out.Active = append(out.Active, c.name)
+			if c.dir != "" {
+				if out.Directories == nil {
+					out.Directories = make(map[string]string)
+				}
+				out.Directories[c.name] = c.dir
+			}
 		}
 	}
 	sort.Strings(out.Active)
@@ -114,6 +130,9 @@ type graph struct {
 	partial    bool
 	remaining  int
 	candidates int
+	namesOnly  bool
+	prompt     bool
+	work       int
 }
 
 func (g *graph) parse(data []byte) error {
@@ -141,13 +160,18 @@ func (g *graph) parseEncoded(data []byte, latinFallback bool) error {
 	data = normalizeNumbers(data)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	if _, err := g.visit(dec, 0, nil, ""); err != nil {
+	root, err := readValue(dec, 0, new(int))
+	if err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("unexpected data after workflow")
 	}
-	return nil
+	if g.prompt && obj(root) == nil {
+		return errors.New("invalid PNG prompt")
+	}
+	w := resolver{g: g, definitions: make(map[string]object), stack: make(map[string]bool)}
+	return w.visit(root, 0, false, false, "", nil, false)
 }
 
 // Python serializers sometimes emit bare non-finite values. Never rewrite
@@ -205,124 +229,23 @@ func normalizeNumbers(data []byte) []byte {
 	return append(out, data[last:]...)
 }
 
-// Avoid materializing arbitrary JSON trees. Hold only filename hints until
-// an object's type, mode and any per-widget switches have been read.
 type candidate struct {
-	declared bool
-	name     string
-	off      bool
+	name, dir     string
+	off, declared bool
 }
 
-func (g *graph) visit(dec *json.Decoder, depth int, collect *[]candidate, field string) (any, error) {
-	if depth >= 128 {
-		return nil, errLimit
+func (g *graph) hint(s string, off bool, dir string, declared bool) error {
+	if !IsModel(s) || strings.Contains(s, "://") || strings.ContainsAny(s, "\x00\r\n") {
+		return nil
 	}
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
+	name := s[strings.LastIndexAny(s, "/\\")+1:]
+	if len(name) > 1024 || name == path.Ext(name) {
+		return nil
 	}
-	switch tok {
-	case json.Delim('['):
-		if field == "models" {
-			field = "descriptor"
-		}
-		for dec.More() {
-			if _, err := g.visit(dec, depth+1, collect, field); err != nil {
-				return nil, err
-			}
-		}
-	case json.Delim('{'):
-		var apiType, uiType string
-		var inputs, widgets, declared []candidate
-		start := len(g.found)
-		at := 0
-		if collect != nil {
-			at = len(*collect)
-		}
-		off := false
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil {
-				return nil, err
-			}
-			dest := collect
-			scope := ""
-			switch key {
-			case "inputs":
-				dest = &inputs
-			case "widgets_values":
-				dest = &widgets
-			case "properties":
-				dest = &declared
-				scope = "properties"
-			case "models":
-				if field == "properties" {
-					scope = "models"
-				}
-			case "text", "positive", "negative", "caption", "description", "url", "directory", "type", "class_type":
-				dest = nil
-			}
-			if field == "properties" && key != "models" || field == "descriptor" && key != "name" ||
-				field == "models" {
-				dest = nil
-			}
-			value, err := g.visit(dec, depth+1, dest, scope)
-			if err != nil {
-				return nil, err
-			}
-			switch key {
-			case "class_type":
-				apiType, _ = value.(string)
-			case "type":
-				uiType, _ = value.(string)
-			case "mode":
-				if n, ok := value.(json.Number); ok {
-					mode, _ := n.Float64()
-					off = off || mode == 2 || mode == 4
-				}
-			case "on", "enabled":
-				off = off || value == false
-			case "disabled":
-				off = off || value == true
-			}
-		}
-		if apiType != "" {
-			g.found = append(g.found, inputs...)
-		}
-		if uiType != "" && uiType != "Note" && uiType != "MarkdownNote" && uiType != "CLIPTextEncode" {
-			g.found = append(g.found, widgets...)
-		}
-		// A template may still describe the original model after a user
-		// has changed the widget. Never turn declarations into requirements.
-		if (uiType != "" || apiType != "") && len(g.found) == start {
-			for _, c := range declared {
-				c.declared = true
-				g.found = append(g.found, c)
-			}
-		}
-		if off {
-			for i := start; i < len(g.found); i++ {
-				g.found[i].off = true
-			}
-			if collect != nil {
-				for i := at; i < len(*collect); i++ {
-					(*collect)[i].off = true
-				}
-			}
-		}
-	default:
-		if s, ok := tok.(string); ok && collect != nil && field == "" && IsModel(s) && !strings.Contains(s, "://") && !strings.ContainsAny(s, "\x00\r\n") {
-			name := s[strings.LastIndexAny(s, "/\\")+1:]
-			if len(name) <= 1024 && name != path.Ext(name) {
-				g.candidates++
-				if g.candidates > 16384 {
-					return nil, errLimit
-				}
-				*collect = append(*collect, candidate{name: strings.Clone(name)})
-			}
-		}
-		return tok, nil
+	g.candidates++
+	if g.candidates > 16384 {
+		return errLimit
 	}
-	_, err = dec.Token()
-	return nil, err
+	g.found = append(g.found, candidate{name: strings.Clone(name), dir: dir, off: off, declared: declared})
+	return nil
 }

@@ -14,6 +14,8 @@ Run `go test ./...`, `go vet ./...`, `node --check web/app.js` and `node --test 
 
 Push and pull request checks run the tests on Windows and Linux. The Linux job also vets and cross-compiles the application and test binaries for Intel and Apple Silicon macOS. To run the tests on an actual Mac, use **Actions → Test and build → Run workflow** with the native macOS option checked. Hosted Mac capacity can be limited. A successful cross-build alone does not verify macOS runtime behavior.
 
+Use `refs.Inspect` or `refs.ReadWithStatus` and `inspect(file, status)` to check **required** models. In a PNG, a readable prompt takes precedence even if it selects no models. The legacy filename-only calls `refs.Read` and `inspect(file)` keep their broader inventory of hints from both chunks. The dashboard and directory scan use the detailed readers. Both suites share `internal/refs/testdata/promoted.json`, a small synthetic reproduction of [issue #1](https://github.com/haixia-sketch/AI-Disk-Doctor/issues/1).
+
 Keep scanning read-only. Never execute model files, resolve a path from workflow metadata, follow links into a different tree or label a file safe to delete based on a missing reference.
 
 ## Browser previews

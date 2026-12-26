@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"strings"
 )
 
 var errPNG = errors.New("invalid PNG workflow metadata or chunk framing")
@@ -21,6 +22,8 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 	offset := int64(8)
 	budget := int64(maxMetadata)
 	valid := false
+	var prompt, workflow []candidate
+	hasPrompt := false
 	var failed error
 	for chunk := 0; chunk < 65536; chunk++ {
 		if _, err := r.ReadAt(header[:], offset); err != nil {
@@ -42,6 +45,27 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 				return failed
 			}
 			g.partial = failed != nil
+			if !g.namesOnly && !hasPrompt {
+				g.found = workflow
+			} else if hasPrompt && !g.namesOnly {
+				// A valid prompt may select zero models. Keep only matching
+				// metadata and disabled references from the editing graph.
+				dirs := make(map[string]string)
+				for _, c := range workflow {
+					if c.off && !c.declared {
+						g.found = append(g.found, c)
+					}
+					if c.dir != "" {
+						dirs[strings.ToLower(c.name)] = c.dir
+					}
+				}
+				for _, c := range prompt {
+					if c.dir == "" {
+						c.dir = dirs[strings.ToLower(c.name)]
+					}
+					g.found = append(g.found, c)
+				}
+			}
 			return nil
 		case "tEXt", "zTXt", "iTXt":
 			// Other apps can embed large XMP profiles. Skip unrelated keys.
@@ -68,9 +92,9 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 			}
 			// Parse into a separate map. Never keep names from a malformed
 			// chunk, even when its first complete object looked valid.
-			child := graph{remaining: g.remaining, candidates: g.candidates}
+			child := graph{remaining: g.remaining, candidates: g.candidates, work: g.work, prompt: string(key[:k]) == "prompt"}
 			err := child.text(kind, data[k+1:n])
-			g.remaining, g.candidates = child.remaining, child.candidates
+			g.remaining, g.candidates, g.work = child.remaining, child.candidates, child.work
 			if errors.Is(err, errLimit) {
 				return errLimit
 			}
@@ -79,7 +103,14 @@ func (g *graph) png(r io.ReaderAt, size int64) error {
 				continue
 			}
 			valid = true
-			g.found = append(g.found, child.found...)
+			if g.namesOnly {
+				g.found = append(g.found, child.found...)
+			} else if child.prompt {
+				hasPrompt = true
+				prompt = append(prompt, child.found...)
+			} else {
+				workflow = append(workflow, child.found...)
+			}
 		}
 	}
 	return errLimit

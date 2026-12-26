@@ -1,0 +1,16 @@
+{
+  "nodes":[
+    {"id":1,"type":"legacy","properties":{"proxyWidgets":[["3","vae_name"],["2","clip_name"]]},"widgets_values":[]},
+    {"id":2,"type":"legacy","properties":{"proxyWidgets":[["3","vae_name"],["2","clip_name"]]},"widgets_values":["new-vae.pt","new-encoder.pt"]},
+    {"id":3,"type":"legacy","inputs":[{"name":"clip_name","type":"COMBO","link":0},{"name":"vae_name","type":"COMBO","link":7}],"properties":{"proxyWidgets":[["3","vae_name"],["2","clip_name"]]},"widgets_values":["stale-vae.pt","stale-encoder.pt"]}
+  ],
+  "definitions":{"subgraphs":[{
+    "id":"legacy",
+    "inputs":[{"name":"clip_name","type":"COMBO","linkIds":[88]},{"name":"vae_name","type":"COMBO","linkIds":[89]}],
+    "nodes":[
+      {"id":2,"type":"CLIPLoader","inputs":[{"name":"clip_name","type":"COMBO","link":88}],"widgets_values":["original-encoder.pt"]},
+      {"id":3,"type":"VAELoader","inputs":[{"name":"vae_name","type":"COMBO","link":89}],"widgets_values":["original-vae.pt"]},
+      {"id":4,"type":"UNETLoader","inputs":[{"name":"unet_name","type":"COMBO","link":90}],"widgets_values":["unrelated-stale.pt"]}
+    ]
+  }]}
+}

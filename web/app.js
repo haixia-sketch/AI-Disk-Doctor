@@ -177,7 +177,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.2.1${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.2.2${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -488,7 +488,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.2.1', summary }
+  const report = { demo, version: '0.2.2', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))

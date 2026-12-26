@@ -1,0 +1,47 @@
+{
+  "nodes": [
+    {
+      "id": 1, "type": "fixture-graph",
+      "inputs": [
+        {"name":"conditioning","type":"CONDITIONING","link":50},
+        {"name":"width","type":"INT","widget":{"name":"width"},"link":51},
+        {"name":"unet_name_1","type":"COMBO","widget":{"name":"unet_name_1"},"link":null}
+      ],
+      "widgets_values": [512, "current.safetensors", 8, "ae.safetensors", "encoder.safetensors"]
+    }
+  ],
+  "definitions": {
+    "subgraphs": [
+      {
+        "id": "unused-graph",
+        "nodes": [{"id":9, "type":"CheckpointLoaderSimple","widgets_values":["unreachable.ckpt"]}]
+      },
+      {
+        "id": "fixture-graph",
+        "inputNode": {"id": -10},
+        "inputs": [
+          {"name":"conditioning","type":"CONDITIONING","linkIds":[1]},
+          {"name":"width","type":"INT","linkIds":[2]},
+          {"name":"unet_name_1","type":"COMBO","linkIds":[10]},
+          {"name":"steps","type":"INT","linkIds":[3]},
+          {"name":"vae_name","type":"COMBO","linkIds":[11]},
+          {"name":"clip_name","type":"COMBO","linkIds":[12]}
+        ],
+        "links": [
+          {"id":12,"origin_id":-10,"origin_slot":5,"target_id":20,"target_slot":0,"type":"COMBO"},
+          {"id":10,"origin_id":-10,"origin_slot":2,"target_id":22,"target_slot":0,"type":"COMBO"},
+          {"id":11,"origin_id":-10,"origin_slot":4,"target_id":21,"target_slot":0,"type":"COMBO"}
+        ],
+        "nodes": [
+          {"id":20,"type":"CLIPLoader","inputs":[{"name":"clip_name","widget":{"name":"clip_name"},"link":12}],
+           "widgets_values":["stale-encoder.safetensors","default"],"properties":{"models":[{"name":"stale-encoder.safetensors","directory":"text_encoders"}]}},
+          {"id":21,"type":"VAELoader","inputs":[{"name":"vae_name","widget":{"name":"vae_name"},"link":11}],
+           "widgets_values":["ae.safetensors"],"properties":{"models":[{"name":"ae.safetensors","directory":"vae","url":"https://huggingface.co/demo/ae"}]}},
+          {"id":22,"type":"UNETLoader","inputs":[{"name":"unet_name","widget":{"name":"unet_name"},"link":10}],
+           "widgets_values":["stale-unet.safetensors","default"],"properties":{"models":[{"name":"stale-unet.safetensors","directory":"diffusion_models","url":"https://huggingface.co/demo/old"}]}},
+          {"id":23,"type":"LoraLoaderModelOnly","mode":4,"inputs":[{"name":"model","type":"MODEL","link":66}],"widgets_values":["bypassed.safetensors",1]}
+        ]
+      }
+    ]
+  }
+}

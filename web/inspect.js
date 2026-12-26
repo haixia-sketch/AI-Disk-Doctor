@@ -2,9 +2,15 @@
 
 // The static demo only reads slices of the user's File. Mirror internal/refs
 // without uploading the file, decoding pixels or resolving paths in metadata.
-async function inspect(file, status = {}) {
+async function inspect(file, status) {
+  // The original single-argument reader lists filename hints across chunks.
+  // The dashboard always requests the detailed, prompt-aware inspection.
+  const namesOnly = status === undefined
+  status ??= {}
   const limit = 8 << 20
   const names = new Map()
+  const promptNames = new Map()
+  let hasPrompt = false
   let pending = new Map()
   status.partial = false
   status.required = []
@@ -92,10 +98,147 @@ async function inspect(file, status = {}) {
     }
     pending.set(key, { name, off, directory, url: safeLink(url) })
   }
-  function visit(value, depth = 0, collect = false, disabled = false, folder = '') {
+  // A definition is a template. Resolve widgets separately for each instance,
+  // without editing the saved nodes or following any path in the document.
+  const definitions = new Map()
+  const stack = new Set()
+  const list = (v) => (Array.isArray(v) ? v : [])
+  const identifier = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '')
+  const widget = (i) =>
+    i?.widget ||
+    i?.widgetId != null ||
+    ['COMBO', 'INT', 'FLOAT', 'STRING', 'BOOLEAN'].includes(i?.type) ||
+    (typeof i?.name === 'string' && /_name\d*(?:_\d+)?$/.test(i.name))
+  let work = 1 << 20
+  function spend(n = 1) {
+    work -= n
+    within(work >= 0)
+  }
+  // Resolve both modern link objects and older tuple links. Some workflows
+  // retain only the linkIds at the boundary and the link on the inner input.
+  const validSlot = (n) => Number.isInteger(n) && n >= 0 && n <= 16384
+  function routes(def) {
+    const slots = list(def.inputs)
+    const byLink = new Map()
+    const targets = new Map()
+    const add = (slot, node, index) => {
+      if (!node || !validSlot(index)) return
+      if (!targets.has(slot)) targets.set(slot, [])
+      targets.get(slot).push([node, index])
+    }
+    slots.forEach((slot, i) => {
+      spend(1 + list(slot?.linkIds).length)
+      for (const id of list(slot?.linkIds)) if (identifier(id)) byLink.set(identifier(id), i)
+    })
+    const nodes = new Map()
+    for (const n of list(def.nodes)) {
+      spend()
+      if (identifier(n?.id)) nodes.set(identifier(n.id), n)
+    }
+    const boundary = identifier(def.inputNode?.id) || '-10'
+    const wired = new Set()
+    for (const l of list(def.links)) {
+      spend()
+      const [id, from, out, to, input] = Array.isArray(l)
+        ? l
+        : [l?.id, l?.origin_id, l?.origin_slot, l?.target_id, l?.target_slot]
+      const slot = byLink.get(identifier(id)) ?? (identifier(from) === boundary ? out : undefined)
+      const node = nodes.get(identifier(to))
+      if (!validSlot(slot) || !node || !validSlot(input)) continue
+      add(slot, node, input)
+      wired.add(identifier(id))
+    }
+    for (const n of list(def.nodes)) {
+      spend(list(n?.inputs).length)
+      list(n?.inputs).forEach((i, index) => {
+        if (i?.link == null || wired.has(identifier(i.link))) return
+        const slot = byLink.get(identifier(i.link))
+        if (slot != null) add(slot, n, index)
+      })
+    }
+    return targets
+  }
+  const useProxySource = Symbol('saved proxy source')
+  function bind(node, def, incoming) {
+    const values = node.widgets_values
+    const inputs = list(node.inputs)
+    if (!def && !inputs.length && !incoming?.size) return { selected: values == null ? [] : [values] }
+    const ports = list(def?.inputs)
+    const targets = def ? routes(def) : new Map()
+    // Older instances store [node ID, widget name] pairs in display order.
+    // An empty host value list in that format delegates to those exact widgets.
+    const proxies = new Map()
+    if (def)
+      list(node.properties?.proxyWidgets).forEach((entry, idx) => {
+        spend()
+        if (!Array.isArray(entry) || !identifier(entry[0]) || typeof entry[1] !== 'string') return
+        const key = identifier(entry[0])
+        if (!proxies.has(key)) proxies.set(key, new Map())
+        proxies.get(key).set(entry[1], idx)
+      })
+    const byName = new Map(inputs.filter((i) => i?.name).map((i) => [i.name, i]))
+    const portNames = new Set(ports.map((i) => i?.name).filter(Boolean))
+    const outgoing = new Map()
+    const selected = []
+    const used = new Set()
+    let index = 0,
+      overridden = false
+    let count = Math.max(inputs.length, ports.length)
+    for (const slot of incoming?.keys() || []) count = Math.max(count, slot + 1)
+    for (const slot of targets.keys()) count = Math.max(count, slot + 1)
+    spend(count + inputs.length + (values && typeof values === 'object' ? Object.keys(values).length : 0))
+    for (let i = 0; i < count; i++) {
+      const port = ports[i]
+      const input = byName.get(port?.name) ?? (portNames.has(inputs[i]?.name) ? null : inputs[i])
+      const to = targets.get(i) || []
+      if (!incoming?.has(i) && !widget(input) && !widget(port) && !to.some(([n, k]) => widget(n.inputs?.[k])))
+        continue
+      // Plain sockets (MODEL, CLIP, CONDITIONING, ...) do not take positions
+      // in widgets_values. Linked widgets still occupy a serialized slot.
+      let proxyIndex
+      if (proxies.size)
+        for (const [target, slot] of to) {
+          const socket = target.inputs?.[slot]
+          proxyIndex = proxies.get(identifier(target.id))?.get(socket?.widget?.name ?? socket?.name)
+          if (proxyIndex != null) break
+        }
+      const key = Array.isArray(values)
+        ? String(proxyIndex ?? index)
+        : [input?.widget?.name, input?.name, port?.name].find(
+            (k) => typeof k === 'string' && values && Object.hasOwn(values, k),
+          )
+      index++
+      if (key != null) used.add(key)
+      const source = incoming?.get(i)
+      const linked = (incoming?.has(i) || input?.link != null) && source !== useProxySource
+      const v = linked ? source : key != null ? values?.[key] : undefined
+      overridden ||= linked || to.length > 0
+      if (!to.length) selected.push(v)
+      for (const [target, slot] of to) {
+        if (!outgoing.has(target)) outgoing.set(target, new Map())
+        const useSaved = proxyIndex != null && !linked && v === undefined
+        outgoing.get(target).set(slot, useSaved ? useProxySource : v)
+      }
+    }
+    if (values && typeof values === 'object') {
+      // Preserve switches on object-style widgets such as rgthree LoRAs.
+      const rest = Array.isArray(values) ? [] : Object.create(null)
+      for (const key of Object.keys(values))
+        if (!used.has(key)) {
+          if (Array.isArray(rest)) rest.push(values[key])
+          else rest[key] = values[key]
+        }
+      selected.push(rest)
+    } else if (!index) selected.push(values)
+    return { selected, outgoing, overridden }
+  }
+  function visit(value, depth = 0, collect = false, disabled = false, folder = '', incoming, isNode = false) {
     within(depth < 128)
-    if (typeof value === 'string' && collect) hint(value, disabled, folder)
-    else if (Array.isArray(value)) {
+    spend()
+    if (typeof value === 'string' && collect) {
+      spend(value.length >>> 8)
+      hint(value, disabled, folder)
+    } else if (Array.isArray(value)) {
       for (const item of value) visit(item, depth + 1, collect, disabled, folder)
     } else if (value && typeof value === 'object') {
       const off =
@@ -107,26 +250,57 @@ async function inspect(file, status = {}) {
         value.disabled === true
       const api = typeof value.class_type === 'string' && value.class_type
       const ui = typeof value.type === 'string' && value.type
+      const groups = list(value.definitions?.subgraphs)
+      spend(groups.length)
+      const restore = []
+      for (const group of groups) {
+        const id = identifier(group?.id)
+        if (!id) continue
+        restore.push([id, definitions.get(id)])
+        definitions.set(id, group)
+      }
+      const def = isNode && ui && definitions.get(ui)
+      const binding = ui && bind(value, def, incoming)
       const dir = loaders.get(api || ui) || folder
       const declarations = value.properties?.models
       const scoped = Array.isArray(declarations) && (api || ui)
       const outer = pending
       if (scoped) pending = new Map()
       for (const key of Object.keys(value)) {
+        if (key === 'nodes' && Array.isArray(value.nodes)) {
+          for (const child of value.nodes) visit(child, depth + 1, false, off, dir, undefined, true)
+          continue
+        }
+        if (['definitions', 'widgets_values', 'properties'].includes(key) || (key === 'inputs' && !api))
+          continue
+        if (Array.isArray(value.nodes) && ['extra', 'links', 'config', 'groups'].includes(key)) continue
         let include =
-          collect &&
-          !ignored.has(key) &&
-          !['type', 'class_type', 'url', 'directory', 'properties'].includes(key)
+          collect && !ignored.has(key) && !['type', 'class_type', 'url', 'directory'].includes(key)
         if (key === 'inputs') include = !!api
-        if (key === 'widgets_values') include = ui && !['Note', 'MarkdownNote', 'CLIPTextEncode'].includes(ui)
         visit(value[key], depth + 1, include, off, dir)
+      }
+      if (ui && !['Note', 'MarkdownNote', 'CLIPTextEncode'].includes(ui))
+        for (const item of binding.selected) visit(item, depth + 1, true, off, dir)
+      if (def && !stack.has(def)) {
+        stack.add(def)
+        for (const child of list(def.nodes))
+          visit(child, depth + 1, false, off, dir, binding.outgoing.get(child), true)
+        stack.delete(def)
+      }
+      // Legacy inline groups have no ID and cannot be instantiated by type.
+      for (const group of groups) if (!identifier(group?.id)) visit(group, depth + 1, false, off, dir)
+      for (const [id, prior] of restore.reverse()) {
+        if (prior) definitions.set(id, prior)
+        else definitions.delete(id)
       }
       if (scoped) {
         const selected = pending.size > 0
+        spend(declarations.length + pending.size)
         for (const m of declarations) {
           if (!m || typeof m.name !== 'string') continue
+          spend(m.name.length >>> 8)
           const key = m.name.split(/[\\/]/).pop().toLowerCase()
-          if (selected && !pending.has(key)) continue
+          if ((selected || binding?.overridden) && !pending.has(key)) continue
           hint(
             m.name,
             off || !!pending.get(key)?.off || m.on === false || m.enabled === false || m.disabled === true,
@@ -157,6 +331,7 @@ async function inspect(file, status = {}) {
   }
   function normalizeNumbers(text) {
     let quoted = false,
+      nesting = 0,
       last = 0,
       result = ''
     for (let i = 0; i < text.length; i++) {
@@ -170,6 +345,9 @@ async function inspect(file, status = {}) {
         quoted = true
         continue
       }
+      // Check ignored templates too, before constructing an arbitrarily deep tree.
+      if (c === '[' || c === '{') within(++nesting <= 128)
+      if (c === ']' || c === '}') nesting--
       const token = c === 'N' ? 'NaN' : c === 'I' ? 'Infinity' : c === '-' ? '-Infinity' : ''
       if (!token || !text.startsWith(token, i)) continue
       const end = i + token.length
@@ -182,7 +360,7 @@ async function inspect(file, status = {}) {
     return last ? result + text.slice(last) : text
   }
 
-  async function parse(data, compressed = false, latinFallback = false) {
+  async function parse(data, compressed = false, latinFallback = false, prompt = false) {
     if (compressed) {
       const blocks = []
       const before = remaining
@@ -225,9 +403,14 @@ async function inspect(file, status = {}) {
       // TextDecoder('latin1') aliases Windows-1252 in browsers.
       for (let i = 0; i < data.length; i += 4096) text += String.fromCharCode(...data.subarray(i, i + 4096))
     }
+    const doc = JSON.parse(normalizeNumbers(text))
+    if (prompt) check(doc && typeof doc === 'object' && !Array.isArray(doc))
     pending = new Map()
-    visit(JSON.parse(normalizeNumbers(text)))
-    for (const [key, item] of pending) merge(names, key, item)
+    definitions.clear()
+    stack.clear()
+    visit(doc)
+    if (prompt) hasPrompt = true
+    for (const [key, item] of pending) merge(prompt && !namesOnly ? promptNames : names, key, item)
   }
 
   // Only verify the CRC for chunks we consume. Never read IDAT payloads.
@@ -291,7 +474,7 @@ async function inspect(file, status = {}) {
             data = data.subarray(end + 1)
           }
         }
-        await parse(data, compressed, kind !== 'iTXt')
+        await parse(data, compressed, kind !== 'iTXt', k === 'prompt'.length)
         valid = true
       } catch (error) {
         if (error instanceof LimitError) throw error
@@ -311,7 +494,19 @@ async function inspect(file, status = {}) {
     within(file.size <= limit)
     await parse(await read(0, file.size))
   }
-  for (const item of [...names.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+  // Use the execution graph even when it requires zero files. Workflow
+  // metadata may annotate a matched name but must not add a requirement.
+  if (hasPrompt && !namesOnly) {
+    for (const [key, item] of names) {
+      const actual = promptNames.get(key)
+      if (actual) {
+        actual.url ||= item.url
+        actual.directory ||= item.directory
+      } else if (item.off && !item.declared) promptNames.set(key, item)
+    }
+  }
+  const results = hasPrompt && !namesOnly ? promptNames : names
+  for (const item of [...results.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     if (item.declared) status.declared.push(item)
     else if (item.off) status.disabled.push(item)
     else status.required.push(item)

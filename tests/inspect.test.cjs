@@ -322,3 +322,187 @@ test('one damaged chunk does not poison another, leak partial results, or hide p
   }
   await assert.rejects(inspect(file('none.png', png(crc, crc))))
 })
+
+// Synthetic regression for #1. The instance exposes fewer sockets than the
+// definition has widgets. Each model has to reach the corresponding loader.
+const promoted = require('../internal/refs/testdata/promoted.json')
+const workflow = (data) => file('example.json', JSON.stringify(data))
+test('expansion limits apply even to a small graph with exponential fan-out', async () => {
+  const subgraphs = [{ id: 'g0', nodes: [{ type: 'Loader', widgets_values: ['model.pt'] }] }]
+  for (let i = 1; i <= 18; i++)
+    subgraphs.push({ id: 'g' + i, nodes: [{ type: 'g' + (i - 1) }, { type: 'g' + (i - 1) }] })
+  const status = {}
+  await assert.rejects(
+    inspect(workflow({ nodes: [{ type: 'g18' }], definitions: { subgraphs } }), status),
+    /limits/,
+  )
+  assert.deepEqual(status.required, [])
+})
+
+test('legacy proxy tuples use the named inner widget only when the host has no override', async () => {
+  const status = {}
+  const data = require('../internal/refs/testdata/proxies.json')
+  const inputs = data.nodes
+  const cases = [
+    [
+      ['original-encoder.pt', 'text_encoders'],
+      ['original-vae.pt', 'vae'],
+    ],
+    [
+      ['new-encoder.pt', 'text_encoders'],
+      ['new-vae.pt', 'vae'],
+    ],
+    [],
+  ]
+  for (const [index, node] of inputs.entries()) {
+    await inspect(workflow({ ...data, nodes: [node] }), status)
+    assert.deepEqual(
+      status.required.map((m) => [m.name, m.directory]),
+      cases[index],
+    )
+  }
+})
+
+test('promoted values follow nested tuple links, compact input lists and string IDs', async () => {
+  const status = {}
+  const data = require('../internal/refs/testdata/nested.json')
+  assert.deepEqual(await inspect(workflow(data), status), ['first.pt', 'second.pt'])
+  assert.deepEqual(
+    status.required.map((m) => m.directory),
+    ['vae', 'vae'],
+  )
+  assert.deepEqual(
+    status.disabled.map((m) => m.name),
+    ['off.pt'],
+  )
+  assert.deepEqual(status.declared, [])
+})
+
+test('only instantiated subgraphs contribute, linked defaults and their links disappear', async () => {
+  for (const input of [
+    workflow(promoted),
+    file('sample.png', png(chunk('tEXt', 'workflow\0', JSON.stringify(promoted)))),
+  ]) {
+    const status = {}
+    assert.deepEqual(await inspect(input, status), [
+      'ae.safetensors',
+      'current.safetensors',
+      'encoder.safetensors',
+    ])
+    assert.deepEqual(
+      status.required.map((m) => [m.directory, m.url]),
+      [
+        ['vae', 'https://huggingface.co/demo/ae'],
+        ['diffusion_models', ''],
+        ['text_encoders', ''],
+      ],
+    )
+    assert.deepEqual(
+      status.disabled.map((m) => m.name),
+      ['bypassed.safetensors'],
+    )
+    assert.deepEqual(status.declared, [])
+    assert.doesNotMatch(JSON.stringify(status), /stale-|unreachable/)
+  }
+})
+
+test('overrides affect individual widgets, including link zero and named widgets', async () => {
+  const inputs = [
+    { name: 'clip_name1', widget: { name: 'clip_name1' }, link: 0 },
+    { name: 'clip_name2', widget: { name: 'clip_name2' }, link: null },
+  ]
+  for (const values of [['stale.pt', 'second.pt'], { clip_name1: 'stale.pt', clip_name2: 'second.pt' }]) {
+    const status = {}
+    assert.deepEqual(
+      await inspect(
+        workflow({
+          nodes: [
+            { type: 'DualCLIPLoader', inputs, widgets_values: values },
+            {
+              type: 'LoraLoader',
+              inputs: [{ name: 'model', type: 'MODEL', link: 1 }],
+              widgets_values: ['adapter.sft'],
+            },
+            {
+              type: 'VAELoader',
+              inputs: [{ name: 'vae_name', link: 0, widget: { name: 'vae_name' } }],
+              widgets_values: ['old.pt'],
+              properties: { models: [{ name: 'old.pt' }] },
+            },
+          ],
+        }),
+        status,
+      ),
+      ['adapter.sft', 'second.pt'],
+    )
+    assert.deepEqual(status.declared, [])
+  }
+})
+
+test('nested, shared, inactive and cyclic subgraphs resolve in instance scope', async () => {
+  const graph = structuredClone(promoted)
+  const [active] = graph.nodes
+  const other = structuredClone(active)
+  other.id = 2
+  other.widgets_values[1] = 'other.safetensors'
+  other.mode = 2
+  graph.nodes = [{ type: 'outer' }]
+  graph.definitions.subgraphs.push({ id: 'outer', nodes: [other, active, { type: 'outer' }] })
+  const status = {}
+  assert.deepEqual(await inspect(workflow(graph), status), [
+    'ae.safetensors',
+    'current.safetensors',
+    'encoder.safetensors',
+  ])
+  assert.deepEqual(
+    status.disabled.map((m) => m.name),
+    ['bypassed.safetensors', 'other.safetensors'],
+  )
+  graph.nodes = []
+  assert.deepEqual(await inspect(workflow(graph), status), [])
+  assert.deepEqual(status.disabled, [])
+})
+
+test('PNG requirements come from the prompt in either order, with matching metadata only', async () => {
+  const doc = {
+    nodes: [
+      {
+        type: 'VAELoader',
+        widgets_values: ['real.pt'],
+        properties: {
+          models: [{ name: 'real.pt', directory: 'vae', url: 'https://huggingface.co/sample/vae' }],
+        },
+      },
+      { type: 'CLIPLoader', widgets_values: ['obsolete.pt'] },
+      { type: 'LoraLoader', mode: 4, widgets_values: ['muted.pt'] },
+      { type: 'Loader', properties: { models: [{ name: 'unconfirmed.pt' }] } },
+    ],
+  }
+  const w = chunk('tEXt', 'workflow\0', JSON.stringify(doc))
+  const p = chunk(
+    'zTXt',
+    'prompt\0\0',
+    deflateSync(JSON.stringify({ 1: { class_type: 'CustomLoader', inputs: { name: 'REAL.pt' } } })),
+  )
+  for (const data of [png(p, w), png(w, p)]) {
+    const status = {}
+    assert.deepEqual(await inspect(file('test.png', data), status), ['REAL.pt'])
+    assert.deepEqual(
+      status.required.map((m) => [m.directory, m.url]),
+      [['vae', 'https://huggingface.co/sample/vae']],
+    )
+    assert.deepEqual(
+      status.disabled.map((m) => m.name),
+      ['muted.pt'],
+    )
+    assert.deepEqual(status.declared, [])
+    assert.equal(status.partial, false)
+  }
+  const status = {}
+  assert.deepEqual(await inspect(file('empty.png', png(w, chunk('tEXt', 'prompt\0{}'))), status), [])
+  assert.deepEqual(await inspect(file('recovery.png', png(w, chunk('tEXt', 'prompt\0{'))), status), [
+    'obsolete.pt',
+    'real.pt',
+  ])
+  assert.equal(status.partial, true)
+})

@@ -44,7 +44,9 @@ Windows x64 用户下载 [AI-Disk-Doctor.exe](https://github.com/haixia-sketch/A
 - 兼容 [ComfyUI 等价目录](https://github.com/Comfy-Org/ComfyUI/blob/master/folder_paths.py)、[GGUF 加载器](https://github.com/city96/ComfyUI-GGUF/blob/main/nodes.py) 和 [rgthree Power Lora Loader](https://github.com/rgthree/rgthree-comfy/blob/main/py/power_lora_loader.py)。工作流实际选择的文件名优先于模板默认值。只有声明而没有选中值的文件会单列，模型清单保留仅在停用节点中出现的引用。
 
 - 网页版只列需求。内置示例可以模拟三种结果，自己的文件需要使用桌面版的 **扫描并匹配**。提示目录来自 `properties.models` 或常见加载节点类型，仅用于显示和比对。只显示工作流明确提供、主机名为 `huggingface.co` 或 `civitai.com` 的 HTTPS 链接。点击前请检查地址，网站可能跳转或开始下载。
-- 单文件检查会单列停用、绕过的节点（模式 2、4）和明确关闭的选项。同名的启用引用优先。嵌套子图也会检查，断开的子图可能仍会被列出。
+- PNG 有可读的 ComfyUI `prompt` 时，按它确定必需模型。`workflow` 可以补充同名模型的链接和目录提示，并单列停用项。缺少 `prompt` 或该块损坏时，改用能读取的工作流。
+- 检查工作流 JSON 时，从实际使用的子图实例查找对应定义。沿连线把外层选择传给内部加载器，忽略已被覆盖的旧值。旧版模板可以通过 `proxyWidgets` 明确指定由内部控件提供选择。自定义控件顺序或缺失的连线可能影响判断。
+- 停用、绕过的节点（模式 2、4）和明确关闭的选项会单列。同名的启用引用优先。
 - 已识别的 Ollama 附属文件和体积放在扫描详情中。模型、适配器、投影层与类型不明的文件仍进入模型列表。Hugging Face 按仓库结构和缓存根目录中的少数元数据文件名过滤，`HF_HOME` 可与工作流共用。PNG 的 `tEXt` 和 `zTXt` 无法按 UTF-8 解码时会尝试 Latin-1。
 
 - **缓存名称。** 同时扫描 Ollama 的 `manifests` 和 `blobs` 目录可显示共享层与配置文件的多个模型标签。标签只表示清单引用，不能用作文件内容校验。Hugging Face 缓存显示仓库名，能从同仓库快照符号链接识别文件名时也会列出，程序不会通过链接打开目标。

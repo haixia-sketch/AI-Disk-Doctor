@@ -1,0 +1,23 @@
+{
+  "nodes": [
+    {"id":1,"type":"outer","inputs":[{"name":"choice","widget":{"name":"choice"},"link":null}],"widgets_values":["first.pt"]},
+    {"id":2,"type":"outer","widgets_values":["second.pt"]},
+    {"id":3,"type":"outer","inputs":[{"name":"choice","widget":{"name":"choice"},"link":0}],"widgets_values":["overridden.pt"]},
+    {"id":4,"type":"outer","mode":4,"widgets_values":["off.pt"]}
+  ],
+  "extra":{"preview":{"type":"never"},"nodes":[{"type":"never"}]},
+  "definitions":{"subgraphs":[
+    {
+      "id":"outer",
+      "inputs":[{"name":"conditioning","type":"CONDITIONING"},{"name":"choice","type":"COMBO"}],
+      "nodes":[{"id":"42","type":"inner","inputs":[{"name":"model_file","type":"COMBO","link":6}],"widgets_values":["stale-outer.pt"]}],
+      "links":[[6,"-10",1,42,0,"COMBO"]]
+    },
+    {
+      "id":"inner",
+      "inputs":[{"name":"model_file","type":"COMBO","linkIds":["8"]}],
+      "nodes":[{"id":43,"type":"VAELoader","inputs":[{"name":"vae_name","widget":{"name":"vae_name"},"link":8}],"widgets_values":["stale-inner.pt"]}]
+    },
+    {"id":"never","nodes":[{"type":"UNETLoader","widgets_values":["ghost.pt"]}]}
+  ]}
+}
