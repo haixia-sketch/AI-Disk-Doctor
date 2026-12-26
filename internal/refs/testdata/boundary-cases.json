@@ -1,0 +1,69 @@
+[
+  {
+    "label": "unwired instance with no saved values",
+    "host": {
+      "inputs": [{"name":"clip_name","type":"COMBO","link":null}, {"name":"vae_name","type":"COMBO","link":null}],
+      "widgets_values": []
+    },
+    "want": {"original-encoder.pt":"text_encoders","original-vae.pt":"vae"}
+  },
+  {
+    "label": "only the missing slot delegates to the loader",
+    "host": {"widgets_values":["selected-encoder.pt"]},
+    "want": {"selected-encoder.pt":"text_encoders","original-vae.pt":"vae"}
+  },
+  {
+    "label": "missing named value differs from explicit null",
+    "host": {"widgets_values":{"vae_name":null}},
+    "want": {"original-encoder.pt":"text_encoders"}
+  },
+  {
+    "label": "explicit empty selections remain empty",
+    "host": {"widgets_values":[null,""]},
+    "want": {}
+  },
+  {
+    "label": "unresolved external inputs block defaults even for link zero",
+    "host": {"inputs":[{"name":"clip_name","link":0},{"name":"vae_name","link":12}],"widgets_values":[]},
+    "want": {}
+  },
+  {
+    "label": "legacy host proxies with no stored overrides",
+    "host": {"properties":{"proxyWidgets":[["-1","clip_name"],["-1","vae_name"]]},"widgets_values":[]},
+    "want": {"original-encoder.pt":"text_encoders","original-vae.pt":"vae"}
+  },
+  {
+    "label": "legacy host proxies reordered among unrelated controls",
+    "host": {
+      "properties":{"proxyWidgets":[["5","seed"],["-1","vae_name"],["5","control_after_generate"],[-1,"clip_name"]]},
+      "widgets_values":[9,"chosen-vae.pt","fixed","chosen-encoder.pt"]
+    },
+    "want": {"chosen-encoder.pt":"text_encoders","chosen-vae.pt":"vae"}
+  },
+  {
+    "label": "an unlisted input cannot borrow a neighboring proxy value",
+    "host": {
+      "properties":{"proxyWidgets":[["-1","vae_name"]]},
+      "widgets_values":["picked-vae.pt"]
+    },
+    "want": {"original-encoder.pt":"text_encoders","picked-vae.pt":"vae"}
+  },
+  {
+    "label": "a linked proxy value cannot leak into an unlisted input",
+    "host": {
+      "properties":{"proxyWidgets":[["3","vae_name"]]},
+      "inputs":[{"name":"vae_name","link":0}],
+      "widgets_values":["ignored-vae.pt"]
+    },
+    "want": {"original-encoder.pt":"text_encoders"}
+  },
+  {
+    "label": "external link suppresses even a stored host proxy value",
+    "host": {
+      "properties":{"proxyWidgets":[["-1","vae_name"],["-1","clip_name"]]},
+      "inputs":[{"name":"vae_name","link":0}],
+      "widgets_values":["overridden.pt","picked.pt"]
+    },
+    "want": {"picked.pt":"text_encoders"}
+  }
+]

@@ -363,6 +363,21 @@ test('legacy proxy tuples use the named inner widget only when the host has no o
   }
 })
 
+test('unwired defaults and host proxies respect explicit choices and external links', async (t) => {
+  const { definitions } = require('../internal/refs/testdata/proxies.json')
+  for (const { label, host, want } of require('../internal/refs/testdata/boundary-cases.json')) {
+    await t.test(label, async () => {
+      const status = {}
+      const doc = workflow({ nodes: [{ type: 'legacy', ...host }], definitions })
+      assert.deepEqual(await inspect(doc, status), Object.keys(want).sort())
+      assert.deepEqual(Object.fromEntries(status.required.map((m) => [m.name, m.directory])), want)
+      assert.deepEqual(status.disabled, [])
+      assert.deepEqual(status.declared, [])
+      assert.equal(status.partial, false)
+    })
+  }
+})
+
 test('promoted values follow nested tuple links, compact input lists and string IDs', async () => {
   const status = {}
   const data = require('../internal/refs/testdata/nested.json')

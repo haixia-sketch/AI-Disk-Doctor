@@ -58,6 +58,45 @@ func TestLegacyProxies(t *testing.T) {
 	}
 }
 
+func TestBoundaryChoices(t *testing.T) {
+	// Use the same loader routes as the legacy proxy test. The extra internal
+	// UNET input has no boundary route and must never regain its stale value.
+	raw, err := os.ReadFile("testdata/proxies.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct{ Definitions json.RawMessage }
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile("testdata/boundary-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Label string
+		Host  map[string]any
+		Want  map[string]string
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Label, func(t *testing.T) {
+			tc.Host["type"] = "legacy"
+			doc, err := json.Marshal(map[string]any{"nodes": []any{tc.Host}, "definitions": fixture.Definitions})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := Inspect(file(t, ".json", doc))
+			if err != nil || !slices.Equal(r.Active, slices.Sorted(maps.Keys(tc.Want))) || !maps.Equal(r.Directories, tc.Want) ||
+				r.Partial || len(r.Declared)+len(r.Disabled) != 0 {
+				t.Fatalf("Inspect = %+v, %v, want %v", r, err, tc.Want)
+			}
+		})
+	}
+}
+
 func TestNestedPromotions(t *testing.T) {
 	r, err := Inspect("testdata/nested.json")
 	if err != nil || !slices.Equal(r.Active, []string{"first.pt", "second.pt"}) ||

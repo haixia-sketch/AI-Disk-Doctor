@@ -8,9 +8,9 @@ import (
 
 type overrides map[int]any
 
-// Only an explicit legacy proxy without a host value can delegate back to
-// its inner widget. A link with no known value must still suppress defaults.
-type useProxySource struct{}
+// A routed, unconnected boundary without a saved value may use the inner
+// widget. A nil override (external link or explicit null) is different.
+type useInnerValue struct{}
 type proxyKey struct{ node, name string }
 type destination struct{ node, slot int }
 type binding struct {
@@ -125,6 +125,7 @@ func (r *resolver) bind(node, def object, incoming overrides) (binding, error) {
 		return b, nil
 	}
 	var targets map[int][]destination
+	var entries []any
 	proxies := make(map[proxyKey]int)
 	if def != nil {
 		var err error
@@ -133,7 +134,7 @@ func (r *resolver) bind(node, def object, incoming overrides) (binding, error) {
 			return b, err
 		}
 		b.outgoing = make(map[int]overrides)
-		entries := array(obj(node["properties"])["proxyWidgets"])
+		entries = array(obj(node["properties"])["proxyWidgets"])
 		if err := r.spend(len(entries)); err != nil {
 			return b, err
 		}
@@ -186,8 +187,19 @@ func (r *resolver) bind(node, def object, incoming overrides) (binding, error) {
 			continue
 		}
 		// A proxy list uses display order, which can differ from port order.
-		position, proxy := index, false
-		if len(proxies) > 0 {
+		// A legacy source ID of -1 names an input on the host itself.
+		portName := text(port["name"])
+		if portName == "" {
+			portName = text(input["name"])
+		}
+		position := index
+		// An unlisted port must not consume another proxy's saved value.
+		if len(proxies) > 0 && index < len(entries) {
+			position = -1
+		}
+		if idx, ok := proxies[proxyKey{"-1", portName}]; ok {
+			position = idx
+		} else if len(proxies) > 0 {
 			for _, target := range to {
 				child := obj(at(array(def["nodes"]), target.node))
 				socket := obj(at(array(child["inputs"]), target.slot))
@@ -196,7 +208,7 @@ func (r *resolver) bind(node, def object, incoming overrides) (binding, error) {
 					name = text(socket["name"])
 				}
 				if idx, ok := proxies[proxyKey{id(child["id"]), name}]; ok {
-					position, proxy = idx, true
+					position = idx
 					break
 				}
 			}
@@ -212,17 +224,17 @@ func (r *resolver) bind(node, def object, incoming overrides) (binding, error) {
 					break
 				}
 			}
-		} else {
+		} else if position >= 0 {
 			saved = at(array(values), position)
 			hasSaved = position < len(array(values))
 			usedIndex[position] = true
 		}
 		index++
-		_, useSaved := value.(useProxySource)
+		_, useSaved := value.(useInnerValue)
 		if useSaved || !connected && input["link"] == nil {
 			value = saved
-			if proxy && !hasSaved {
-				value = useProxySource{}
+			if len(to) > 0 && !hasSaved {
+				value = useInnerValue{}
 			}
 		} else {
 			b.overridden = true
