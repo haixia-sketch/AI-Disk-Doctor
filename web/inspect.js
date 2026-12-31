@@ -567,4 +567,86 @@ inspect.match = function (required, inventory) {
   return [...byName.values()]
 }
 
+// Inspect one file at a time. Keep references only, never retain input buffers
+// or prompt text. The caller can cancel between files by returning false.
+inspect.batchLimit = 50
+inspect.batch = async function (files, progress = () => true) {
+  if (!files.length || files.length > inspect.batchLimit) throw new RangeError('batch size')
+  const sources = []
+  let remaining = 10000
+  let chars = 2 << 20
+  for (const file of files) {
+    if (progress(sources.length, files.length) === false) return null
+    const source = { filename: file.name }
+    try {
+      await inspect(file, source)
+    } catch {
+      sources.push({ filename: file.name, error: 'unreadable' })
+      continue
+    }
+    const entries = [...source.required, ...source.disabled, ...source.declared]
+    const size = entries.reduce((n, m) => n + m.name.length + (m.url || '').length, 0)
+    if (entries.length > remaining || size > chars) {
+      sources.push({ filename: file.name, error: 'limit' })
+      continue
+    }
+    remaining -= entries.length
+    chars -= size
+    sources.push(source)
+  }
+  const models = new Map()
+  for (const [index, source] of sources.entries()) {
+    if (source.error) continue
+    for (const field of ['required', 'disabled', 'declared']) {
+      for (const m of source[field]) {
+        const key = m.name.toLowerCase()
+        if (!models.has(key)) models.set(key, { inactive: m, field, uses: [], folders: new Set() })
+        const row = models.get(key)
+        if (field === 'required') {
+          if (!row.uses.length) row.name = m.name
+          row.uses.push(index)
+          if (m.directory) row.folders.add(m.directory)
+        } else if (field === 'disabled') {
+          row.field = field
+          row.inactive = m
+        }
+      }
+    }
+  }
+  const all = { required: [], disabled: [], declared: [] }
+  for (const row of models.values()) {
+    if (!row.uses.length) {
+      all[row.field].push({ name: row.inactive.name })
+      continue
+    }
+    // Resolve different folder hints conservatively. Links are per-file
+    // metadata, so the combined list never endorses a URL from one source.
+    const folders = [...row.folders].sort()
+    all.required.push({
+      name: row.name, uses: row.uses, folders,
+      directory: folders.length === 1 ? folders[0] : '',
+    })
+  }
+  all.required.sort((a, b) => b.uses.length - a.uses.length || a.name.localeCompare(b.name))
+  return { sources, all }
+}
+
+// Portable manifest deliberately excludes source paths, URLs, prompts,
+// inventory hits and all raw metadata.
+inspect.manifest = function ({ sources }) {
+  const names = (rows) => rows.map((m) => m.name)
+  return {
+    format: 'AI-Disk-Doctor/batch-1',
+    sources: sources.map((s) => {
+      const file = s.filename.split(/[\\/]/).pop()
+      if (s.error) return { file, error: s.error }
+      return {
+        file, partial: s.partial,
+        required: s.required.map((m) => ({ name: m.name, directory: m.directory || '' })),
+        disabled: names(s.disabled), declared: names(s.declared),
+      }
+    }),
+  }
+}
+
 if (typeof module !== 'undefined') module.exports = inspect

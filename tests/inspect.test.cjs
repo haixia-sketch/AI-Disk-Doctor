@@ -38,6 +38,67 @@ const header = Buffer.concat([
 const pixels = chunk('IDAT', deflateSync(Buffer.from([0, 42])))
 const png = (...chunks) => Buffer.concat([header, pixels, ...chunks, chunk('IEND')])
 
+test('batch counts each source once, separates bypassed names and retains the PNG execution graph', async () => {
+  const a = file('one.png', png(chunk('tEXt', 'workflow\0', ui), chunk('tEXt', 'prompt\0', api)))
+  const b = file('two.json', JSON.stringify({ nodes: [
+    { type: 'CheckpointLoaderSimple', widgets_values: ['PASTEL.safetensors', 'PASTEL.safetensors'] },
+    { type: 'LoraLoader', widgets_values: ['one-off.pt'] },
+    { type: 'LoraLoader', mode: 4, widgets_values: ['off.pt'] },
+  ] }))
+  const c = file('two.json', JSON.stringify({ nodes: [
+    { type: 'LoraLoader', mode: 4, widgets_values: ['one-off.pt'] },
+  ] }))
+  const result = await inspect.batch([a, b, c])
+  assert.deepEqual(result.all.required.map((m) => [m.name, m.uses, m.directory]), [
+    ['Pastel.safetensors', [0, 1], 'checkpoints'],
+    ['one-off.pt', [1], 'loras'],
+  ])
+  assert.deepEqual(result.all.disabled.map((m) => m.name), ['off.pt'])
+  assert.equal(result.sources[2].disabled[0].name, 'one-off.pt')
+  assert.equal(result.sources[0].required.length, 1)
+})
+
+test('batch does not silently pick a directory or link, or export prompt or path details', async () => {
+  const src = (loader) => file('private/sub/image.json', JSON.stringify({ nodes: [
+    { type: loader, widgets_values: ['secret_path/model.pt'],
+      properties: { models: [{ name: 'model.pt', url: 'https://huggingface.co/private/path' }] } },
+    { type: 'CLIPTextEncode', widgets_values: ['private prompt'] },
+  ] }))
+  const result = await inspect.batch([src('VAELoader'), src('UNETLoader')])
+  const [model] = result.all.required
+  assert.deepEqual(model.folders, ['diffusion_models', 'vae'])
+  assert.equal(model.directory, '')
+  assert.equal(model.url, undefined)
+  const payload = inspect.manifest(result)
+  assert.equal(payload.sources[0].file, 'image.json')
+  assert.deepEqual(payload.sources[1].required, [{name: 'model.pt', directory: 'diffusion_models'}])
+  assert.doesNotMatch(JSON.stringify(payload), /private|secret_path|huggingface|prompt/i)
+})
+
+test('a broken file is reported and later files are still read, with partial metadata flagged', async () => {
+  const result = await inspect.batch([file('bad.json', '{'), file('ok.json', ui),
+    file('partial.png', png(chunk('tEXt', 'workflow\0', ui), chunk('tEXt', 'prompt\0{')))])
+  assert.equal(result.sources[0].error, 'unreadable')
+  assert.equal(result.sources[2].partial, true)
+  assert.equal(result.all.required.length, 2)
+  assert.deepEqual(result.all.required[0].uses, [1, 2])
+  assert.equal(inspect.manifest(result).sources[0].error, 'unreadable')
+})
+
+test('batch caps count and retained entries and can cancel between sources', async () => {
+  await assert.rejects(inspect.batch([]), RangeError)
+  await assert.rejects(inspect.batch(Array(51).fill(file('a.json', ui))), RangeError)
+  let reads = 0
+  assert.equal(await inspect.batch([file('a.json', ui), file('b.json', ui)], () => ++reads === 1), null)
+  assert.equal(reads, 2)
+  const big = file('big.json', JSON.stringify({nodes: [
+    { type: 'Loader', widgets_values: Array.from({length:10001}, (_, i) => 'item' + i + '.pt') },
+  ]}))
+  const result = await inspect.batch([big, file('a.json', api)])
+  assert.equal(result.sources[0].error, 'limit')
+  assert.equal(result.all.required.length, 1)
+})
+
 test('node metadata, nested subgraphs, switches and duplicate active references', async () => {
   const nodes = [
     {

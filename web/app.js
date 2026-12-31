@@ -177,7 +177,7 @@ function nav() {
     <div class="private">${driveArt()}<b>${icon('shield', 16)}${t('Read-only scan', '只读扫描')}</b><p>${t('Your files stay on your device.', '本地分析，文件不上传。')}</p></div>
     <button data-do="help">${icon('help')}${t('How it works', '使用说明')}</button>
     <button data-do="lang">${icon('language')}${t('简体中文', 'English')}</button>
-    <div class="version">v0.2.3${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
+    <div class="version">v0.3.0${live ? `<button data-do="exit">${icon('shutdown', 15)}${t('Quit', '退出')}</button>` : ''}</div>
     </div></aside>`
 }
 function render() {
@@ -488,7 +488,7 @@ function save(brief) {
     referenced: used.length,
     apps: Object.fromEntries(byApp),
   }
-  const report = { demo, version: '0.2.3', summary }
+  const report = { demo, version: '0.3.0', summary }
   if (!brief) Object.assign(report, data)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
@@ -501,13 +501,80 @@ function reversePanel() {
   return `<button data-do="source" class="reverse">
     <span class="tile indigo">${icon('photo', 20)}</span>
     <span><b>${t('Can I run this ComfyUI image?', '这张 ComfyUI 图，我能跑吗？')}</b>
-    <small>${t('Drop an original PNG or workflow JSON. Check model names and locations locally.', '拖入原始 PNG 或工作流 JSON，在本机检查模型名与位置。')}</small></span>
-    <span class="link">${t('Choose file', '选择文件')}${icon('arrow', 16)}</span>
+    <small>${t('Drop up to 50 PNGs or workflow JSONs. Find shared models and one-offs locally.', '可拖入最多 50 份 PNG 或工作流 JSON，在本机找出共用和独有的模型。')}</small></span>
+    <span class="link">${t('Choose files', '选择文件')}${icon('arrow', 16)}</span>
     </button>${demo ? `<button class="link try" data-do="example">${icon('photo', 16)}${t('Try a sample with three results', '用示例体验三种结果')}</button>` : ''}`
 }
 let inspection,
   reading = 0,
   compareAfterScan = false
+async function inspectFiles(files) {
+  if (!files?.length || scanning) return
+  if (files.length === 1) return inspectSource(files[0])
+  const token = ++reading
+  inspection = null
+  if (files.length > inspect.batchLimit) {
+    return dialog(t('Too many files', '文件过多'), `<p>${t('Choose up to 50 files per batch.', '每批最多选择 50 份文件。')}</p>`)
+  }
+  dialog(t('Reading metadata', '正在读取元数据'), '<progress class="reading"></progress><p id="batchProgress"></p>')
+  const current = () => token === reading && !scanning && modal.open && $('.reading')
+  try {
+    const batch = await inspect.batch(Array.from(files), (i, total) => {
+      if (!current()) return false
+      $('.reading').max = total
+      $('.reading').value = i
+      $('#batchProgress').textContent = `${i + 1} / ${total}`
+    })
+    if (batch && current()) showBatch(batch, 'all')
+  } catch {
+    if (current()) dialog(t('Cannot read batch', '无法读取这批文件'), `<p>${t('Try a smaller selection.', '请尝试减少文件数量。')}</p>`)
+  }
+}
+function showBatch(batch, scope) {
+  const { sources, all } = batch
+  const file = sources[Number(scope)]
+  if (file?.error) return
+  let source = file || all
+  if (scope === 'shared' || scope === 'unique') {
+    const required = all.required.filter((m) => (m.uses.length > 1) === (scope === 'shared'))
+    source = { required, disabled: [], declared: [] }
+  }
+  inspection = { batch, scope, ...source, names: source.required.map((m) => m.name) }
+  showInspection()
+}
+function batchHeader({ batch, scope }) {
+  const { sources, all } = batch
+  const issues = []
+  const shared = all.required.filter((m) => m.uses.length > 1).length
+  const opt = (value, label, blocked = false) =>
+    `<option value="${value}" ${String(value) === scope ? 'selected' : ''} ${blocked ? 'disabled' : ''}>${esc(label)}</option>`
+  const choices = sources.map((s, i) => {
+    const problem = s.error === 'limit' ? t('Batch limit', '超出汇总上限')
+      : s.error ? t('Unreadable', '读取失败') : s.partial ? t('Partial metadata', '元数据不完整') : ''
+    const label = `${i + 1}. ${s.filename}`
+    if (problem) issues.push(`<li>${esc(label)} · ${problem}</li>`)
+    return opt(i, `${label} · ${problem || s.required.length}`, !!s.error)
+  })
+  return `<div class="batchTools">
+    <label for="batchScope">${t('Compare files', '对比文件')} · ${sources.length}</label>
+    <select id="batchScope">
+      ${opt('all', t('All required', '所有必需模型') + ' · ' + all.required.length)}
+      ${opt('shared', t('In two or more files', '多份共用') + ' · ' + shared)}
+      ${opt('unique', t('In just one file', '单份独有') + ' · ' + (all.required.length - shared))}
+      <optgroup label="${t('By file', '逐份查看')}">${choices.join('')}</optgroup>
+    </select>
+    <button data-do="manifest" class="link">${icon('download', 15)}${t('All files · JSON', '全批清单 · JSON')}</button>
+  </div>
+  <p class="batchNote">${t('The JSON includes filenames and model lists for this batch. No prompts or local paths.', '导出的 JSON 含全批文件名和模型清单，省略提示词和本机路径。')}</p>
+  ${issues.length ? `<details open class="batchIssues"><summary>${t('Incomplete results', '结果不完整')} · ${issues.length}</summary><ul>${issues.join('')}</ul></details>` : ''}`
+}
+function downloadBatch() {
+  const link = document.createElement('a')
+  link.download = 'comfyui-models.json'
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(inspect.manifest(inspection.batch), null, 2)], { type: 'application/json' }))
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+}
 async function inspectSource(file, sample = false) {
   if (!file || scanning) return
   const token = ++reading
@@ -529,7 +596,7 @@ async function inspectSource(file, sample = false) {
 }
 function showInspection() {
   paths = []
-  const { filename, names, partial, required, disabled, declared, sample } = inspection
+  const { filename, names, partial, required, disabled, declared, sample, batch, scope } = inspection
   const compare = !demo || sample
   const items = inspect.match(required, compare ? models : null)
   const order = { missing: 0, elsewhere: 1, ready: 2 }
@@ -550,13 +617,17 @@ function showInspection() {
     : ''
   const results = items
     .slice(0, 250)
-    .map(({ name, state, hits, directory, url, count, checkDirectory }) => {
+    .map(({ name, state, hits, directory, url, count, checkDirectory, uses, folders }) => {
+      const where = uses ? `<details class="batchSources"><summary>${uses.length} ${t(uses.length === 1 ? 'file' : 'files', '份文件')}</summary>
+        ${uses.map((i) => `<button class="link" data-scope="${i}">${i + 1}. ${esc(batch.sources[i].filename)}</button>`).join('')}</details>` : ''
+      const conflict = folders?.length > 1
+        ? `<small class="folderWarning">${t('Different folders, check each file', '目录提示不同，请逐份核对')} · ${esc(folders.join(' / '))}</small>` : ''
       const dir = directory ? `<code>models/${esc(directory)}/</code>` : ''
       const link = url
         ? `<a class="sourceLink" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="${esc(url)}" title="${esc(url)}">${esc(new URL(url).hostname)} ↗</a>`
         : ''
       return `<div class="sourceRow"><div class="resultName"><b>${esc(name)}</b>${compare ? `<span class="state ${state}">${checkDirectory ? t('In ComfyUI · verify folder', '已在 ComfyUI 中，目录待确认') : labels[state]}</span>` : ''}</div>
-    ${dir || link ? `<div class="target">${dir}${link}</div>` : ''}
+    ${dir || link ? `<div class="target">${dir}${link}</div>` : ''}${conflict}${where}
     ${hits.map((h) => `<button class="match" data-hit="${h.id}"><span>${esc(h.path)}</span>${icon('right', 14)}</button>`).join('')}
     ${count > 12 ? `<small>${t('Showing 12 of', '显示前 12 项，共')} ${count}</small>` : ''}
     ${state === 'elsewhere' ? `<small>${t('Same name, version unverified. Check this copy before downloading.', '同名，版本未核实。先核对现有文件，可能无需重下。')}</small>` : ''}
@@ -592,17 +663,23 @@ function showInspection() {
     ? `<p>${t('Links supplied by the workflow may start a download. Check the address before opening.', '链接由工作流提供，点击可能触发下载。打开前请核实地址。')}</p>`
     : ''
   dialog(
-    compare ? t('Model check', '模型检查') : t('Model names in this file', '文件中提到的模型'),
-    `<div class="sourceTitle">${sample ? t('Example only · ', '仅为示例 · ') : ''}${esc(filename)} · ${num(names.length)} ${t('required', '个所需模型')}${names.length > 250 ? t(' · first 250 shown', ' · 显示前 250 个') : ''}</div>
+    batch ? t('Batch model check', '批量模型检查') : compare ? t('Model check', '模型检查') : t('Model names in this file', '文件中提到的模型'),
+    `${batch ? batchHeader(inspection) : ''}<div class="sourceTitle">${sample ? t('Example only · ', '仅为示例 · ') : ''}${esc(filename || t('Filtered results', '当前结果'))} · ${num(names.length)} ${t('required', '个所需模型')}${names.length > 250 ? t(' · first 250 shown', ' · 显示前 250 个') : ''}</div>
     ${partial ? `<div class="hint">${t('Some metadata could not be read. Recovered names are shown.', '部分元数据无法读取，已保留可识别的模型。')}</div>` : ''}
-    ${names.length || disabled.length || declared.length ? `${summary}${results}${inactive}${unconfirmed}${disclaimer}<div class="hint">${note}</div>` : `<div class="hint">${fallback}</div>`}`,
+    ${names.length || disabled.length || declared.length ? `${summary}${results}${inactive}${unconfirmed}${disclaimer}<div class="hint">${note}</div>` : `<div class="hint">${scope === 'shared' || scope === 'unique' ? t('No models match this filter.', '没有符合此筛选条件的模型。') : fallback}</div>`}`,
     `<button class="btn" data-do="source">${t('Choose another', '选择其他文件')}</button>${names.length ? `<button class="btn ${!compare && !live ? 'primary' : ''}" data-do="copyNames">${t('Copy names', '复制名称')}</button>` : ''}
     ${inspection.missing.length ? `<button class="btn primary" data-do="copyMissing">${t('Copy missing', '复制缺失清单')}</button>` : !compare && live && names.length ? `<button class="btn primary" data-do="compare">${t('Scan & match', '扫描并匹配')}</button>` : ''}`,
   )
 }
 $('#source').addEventListener('change', (e) => {
-  inspectSource(e.target.files[0])
+  inspectFiles(e.target.files)
   e.target.value = ''
+})
+modal.addEventListener('change', (e) => {
+  if (e.target.id === 'batchScope') {
+    showBatch(inspection.batch, e.target.value)
+    $('#batchScope').focus()
+  }
 })
 let dragTimer
 document.addEventListener('dragover', (e) => {
@@ -610,7 +687,7 @@ document.addEventListener('dragover', (e) => {
   e.preventDefault()
   if (scanning || modal.open || !data) return
   const drop = $('#drop')
-  drop.textContent = t('Drop a ComfyUI PNG or JSON', '松开以解析 ComfyUI PNG 或 JSON')
+  drop.textContent = t('Drop ComfyUI PNG or JSON files', '松开以解析 ComfyUI PNG 或 JSON 文件')
   drop.hidden = false
   clearTimeout(dragTimer)
   dragTimer = setTimeout(() => (drop.hidden = true), 300)
@@ -618,7 +695,7 @@ document.addEventListener('dragover', (e) => {
 document.addEventListener('drop', (e) => {
   e.preventDefault()
   $('#drop').hidden = true
-  if (!scanning && !modal.open && data) inspectSource(e.dataTransfer.files[0])
+  if (!scanning && !modal.open && data) inspectFiles(e.dataTransfer.files)
 })
 let picks = [],
   suggested = [],
@@ -744,6 +821,7 @@ function end() {
 }
 async function action(b) {
   const d = b.dataset
+  if ('scope' in d) return showBatch(inspection.batch, d.scope)
   if (d.view) return change(d.view)
   if (d.app) return change('model', d.app)
   if ('item' in d) return details(models[d.item], false)
@@ -780,6 +858,9 @@ async function action(b) {
     return selected()
   }
   switch (d.do) {
+    case 'manifest':
+      downloadBatch()
+      break
     case 'source':
       $('#source').click()
       break

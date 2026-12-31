@@ -20,6 +20,14 @@
 
 打开[在线演示](https://haixia-sketch.github.io/AI-Disk-Doctor/)或下载[离线单文件网页](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.html)。拖入 ComfyUI 原始 PNG 或工作流 JSON，浏览器会在本地解析模型名。也可以拖入[示例工作流](https://haixia-sketch.github.io/AI-Disk-Doctor/workflow.json)，应看到 `aurora.safetensors` 和 `ink-lines.safetensors` 两个名称。这个功能无需安装模型或启动服务。
 
+## 一次核对多份成图
+
+一次选择或拖入 **2 至 50 份 ComfyUI PNG 或 JSON 工作流**。默认按引用文件数量排列。可以筛选多份共用或单份独有的模型，展开模型下方的文件数量即可跳到对应文件。桌面版还可以与已扫描的目录匹配。
+
+汇总时按文件名去重，忽略大小写。只要有一份文件需要该模型，就列为必需。逐份查看时仍可看到原始下载链接与停用项。同名文件有不同目录提示时，请逐份核对。
+
+**全批清单 · JSON** 导出每份文件的名称、模型清单与读取警告。省去提示词、链接和本机路径，分享前仍需检查文件名。复制按钮只复制当前筛选结果。无法读取或元数据残缺可能影响共用、独有的判断。每批最多保留一万条引用，模型名和链接合计限制为 2,097,152 个字符。超出限额的文件会标出并跳过。
+
 ## 扫描本机模型
 
 Windows x64 用户下载 [AI-Disk-Doctor.exe](https://github.com/haixia-sketch/AI-Disk-Doctor/releases/latest/download/AI-Disk-Doctor.exe)，也可以按下方命令从源码构建。程序目前未签名，运行后会用默认浏览器打开本机页面。

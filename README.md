@@ -29,6 +29,14 @@ The desktop scanner is read-only. It also compares duplicate files by content. I
 3. Drop a favorite PNG onto the dashboard. Click a matching path to see its details. Under **References**, use **Unmatched names** to find models mentioned in a workflow but absent from the scan.
 4. Use **Export → Summary only** to share counts and byte totals. The full report contains private paths. **Quit** stops the local server.
 
+## Compare a batch of renders
+
+Select or drop **2–50 ComfyUI PNGs or JSON workflows** in one go. The list starts with models used by the most files. Filter to models shared by two or more files, models found in just one file, or a single input. Expand a model's file count to see which inputs need it. On Windows you can compare the result with your scanned folders.
+
+The combined view groups filenames without regard to case. A model required anywhere takes precedence over inactive references. Open an individual file to see its bypassed nodes and original links. Different folder hints for the same name need a manual check.
+
+**All files · JSON** saves filenames, per-file model lists and read warnings. It excludes prompts, URLs and local paths. Filenames may still be sensitive. Copy buttons use the current filter. Missing or incomplete inputs can affect which models look unique. A batch retains up to 10,000 references and 2 Mi characters of model names and links. Files exceeding either budget are flagged and skipped.
+
 ## What counts as a duplicate?
 
 | On disk | What the report counts |

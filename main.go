@@ -29,7 +29,7 @@ import (
 //go:embed web/*
 var web embed.FS
 
-const version = "0.2.3"
+const version = "0.3.0"
 
 type status struct {
 	State    string        `json:"state"`
